@@ -19,12 +19,16 @@ empty. Press =n= to add your first note and =4= to browse the journal.
 |-----+--------|
 | 1 / 2 | Projects / Git attention (including branches with no upstream) |
 | 3 / 4 | Tasks / journal |
+| 5 / 6 / 7 | Issues / pull requests / sync history |
 | j k or arrows | Move or scroll |
 | Enter / Esc | Expand / go back or clear filter |
 | / | Search the current tab, including detail text |
 | r | Rescan local Git without fetching or changing repositories |
 | g | Check the selected project's origin on GitHub (requires authenticated gh) |
 | a | From that preview only, save a private copy to the journal |
+| u / G | Sync selected project / confirm bulk sync of registered projects |
+| h | In Issues or PRs, download or refresh the full discussion |
+| p / t | In Issues or PRs, set local priority / create a linked follow-up task |
 | n | Add a note to the selected project, or the project of the selected entry |
 | t | Add a task to that project, P0 critical through P4 someday |
 | p / s | Change task priority / status on tab 3 |
@@ -53,9 +57,11 @@ override. Hidden projects are skipped. Canonical paths identify checkouts
 and collapse symlinks. A move creates a new identity; the old entry keeps
 its journal. There is no scan of arbitrary nested worktrees or submodules.
 
-Ahead and behind compare HEAD to the *cached* tracking ref. Clean does not
-mean checked against GitHub. No fetch, push, pull or issue publication is
-performed. A refresh commits only changed observations. Task ordering
+Unstarred Git states compare HEAD to the *cached* tracking ref. Clean does
+not mean checked against GitHub. A star indicates a saved origin comparison
+for the same checkout, repository, branch and commit; it is not a live feed.
+Enter shows the timestamp and cached status. No fetch, push, pull or issue
+publication is performed. A local refresh commits only changed observations. Task ordering
 groups Open, Waiting, Blocked and Done, then sorts by priority within each.
 
 The optional =g= check uses the active GitHub CLI login and the checkout's
@@ -66,8 +72,46 @@ published release, open issue and PR totals, up to eight recently updated
 items of each kind, conversation comment counts and PR review decisions.
 Esc discards it. Saving with =a= records a dated local note, not a public
 comment. Startup, scans and tests never perform GitHub synchronisation.
-Full comment import, background sync, assistant hooks and a historical
-navigation screen remain future work.
+
+* GitHub synchronisation
+
+Use a recent GitHub CLI with =gh api --paginate --slurp= and GNU =timeout=.
+The selected gh account needs read access. Mnemosyne does not switch
+accounts. It uses only explicit GitHub reads and does not store credentials.
+When the remote commit is unavailable locally, comparison can send both
+commit IDs to the GitHub compare API, never the commit contents. Unpublished
+history, shallow clones or insufficient access can give =Unknown= instead
+of a safe direction. Counts are always from the local checkout's perspective.
+
+Press =u= on a project or =G= for all projects. Configured GitHub =origin=
+and =upstream= remotes are indexed separately, so a fork and its upstream
+can each have issue #12. Esc stops a batch between remotes. Tab 7 shows
+each completed comparison, its time and the local and remote tips. A failed
+remote gets a failure record without replacing its last good items.
+
+With the TUI closed:
+
+#+begin_src sh
+bin/mnemo sync                         # all registered projects
+bin/mnemo sync sextant discourse.el     # only those checkouts
+bin/mnemo sync --discussions sextant
+bin/mnemo sync --all-states --discussions sextant
+#+end_src
+
+By default, sync indexes all pages of open issues and PRs and explicitly
+checks previously open items that disappeared. Closed and merged items
+remain visible after open ones. Use =--all-states= to include older closed
+work. Use =h= to fetch a single discussion or =--discussions= for every
+item returned by a sync. Large repositories can consume substantial time,
+disk space and API quota. Prefer selecting projects for a full backfill.
+
+Discussion snapshots include GitHub conversation comments, submitted PR
+reviews and inline review comments in chronological order. They represent
+what the account can read at sync time, not deleted messages or historical
+edits before the first capture. Refresh with =h= after new replies. The
+register keeps earlier observations in Kairos. Priority and linked tasks
+are private, independent of remote state and never written back to GitHub.
+Sync imports private content too; consider encryption before using it.
 
 * Back up and recover
 
@@ -77,6 +121,10 @@ register. The launcher sets a private file mode mask. Storage and backups
 are plaintext unless =MNEMOSYNE_KEY_FILE= points to a file of at least 32
 random bytes from first creation. Keep an independent copy of that key.
 Never point the writer at a backup or copy a live log.
+
+The first persistent open of a 0.1 register verifies an automatic
+=register-pre-sync-N.kdb= backup next to the log and upgrades the schema
+with Kairos. Keep the backup. The new checkpoint and log belong together.
 
 From the TUI press uppercase =B= and enter an existing directory. Check
 that removable or network storage is actually mounted. Each new archive
@@ -98,7 +146,8 @@ Opening the copy in the UI then records any current Git changes.
 
 * Development
 
-=make test= runs both suites. =make unit= runs the FiveAM domain and layout
+=make test= runs both offline suites. =make unit= runs the FiveAM domain and layout
 tests. =make integration= (also available as =make smoke=) uses Python 3 to
 drive the real application in a private temporary directory, including a
-separate encrypted restore. =NO_COLOR= disables the palette.
+separate encrypted restore and a local GitHub CLI test double for paginated
+reads, inline reviews, failure recovery and linked tasks. =NO_COLOR= disables the palette.

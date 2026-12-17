@@ -3,4 +3,8 @@
 *.kdb
 *.key
 *.checkpoint
+*.kairos-lock
+*.wal
+*.ckpt
+.env
 __pycache__/

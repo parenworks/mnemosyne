@@ -17,13 +17,30 @@
         (when (< (file-length in) 32) (error "The key file must contain at least 32 bytes.")))
       (kairos/crypto:make-encryption-key-from-file path))))
 
+(defun sync-command (book args)
+  (let* ((all-states (member "--all-states" args :test #'equal))
+         (discussions (member "--discussions" args :test #'equal))
+         (names (remove "--discussions" (remove "--all-states" args :test #'equal) :test #'equal))
+         (all (projects book))
+         (selected (if names
+                       (remove-duplicates
+                        (loop for name in names collect
+                          (or (find name all :key #'title :test #'string-equal)
+                              (error "No registered project named ~A." name))))
+                       all)))
+    (multiple-value-bind (summary failures)
+        (sync-projects book selected :all-states all-states :discussions discussions :progress #'write-line)
+      (write-line summary)
+      (when (plusp failures) (error "Some GitHub reads failed. See tab 7 for details.")))))
+
 (defun main (args)
   (let ((mode (or (first args) "run"))
         (key (database-key)))
     (unless (or (and (not (rest args)) (member mode '("run" "preview" "scan") :test #'equal))
+                (equal mode "sync")
                 (and (= 2 (length args)) (member mode '("backup" "verify") :test #'equal))
                 (and (= 3 (length args)) (equal mode "restore")))
-      (error "Usage: mnemo [run | preview | scan | backup DIRECTORY | verify FILE | restore FILE NEW-DIRECTORY | test]"))
+      (error "Usage: mnemo [run | preview | scan | sync [--all-states] [--discussions] [PROJECT ...] | backup DIRECTORY | verify FILE | restore FILE NEW-DIRECTORY | test]"))
     (when (equal mode "restore")
       (format t "Verified independent register: ~A~%" (restore-copy (second args) (third args) key))
       (return-from main))
@@ -42,7 +59,8 @@
         (return-from main))
       (initialise book)
       (let* ((root (source-root)) (count (refresh book root)))
-        (cond ((equal mode "preview")
+        (cond ((equal mode "sync") (sync-command book (rest args)))
+              ((equal mode "preview")
                (write-line (render (make-instance 'console :book book) 127 22 :colour nil)))
               ((equal mode "scan")
                (format t "~D checkout~:P, ~D project~:P, ~D note~:P at Kairos b~D~%"

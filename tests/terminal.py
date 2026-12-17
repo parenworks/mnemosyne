@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import pty
 import select
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -75,6 +76,41 @@ def check_tracking(root, env):
     print("PASS: cached refs, explicit fetch, behind, divergence and untouched local edits")
 
 
+def check_github(root, env):
+    tools = root / "tools"
+    tools.mkdir()
+    fake = tools / "gh"
+    shutil.copyfile(Path(__file__).with_name("fixture-gh.py"), fake)
+    fake.chmod(0o700)
+    env = dict(env, PATH=str(tools) + os.pathsep + env["PATH"])
+    checkout = root / "fixture"
+    subprocess.run(["git", "-C", checkout, "remote", "set-url", "origin",
+                    "https://github.com/example/remote-name.git"], check=True)
+    subprocess.run(["git", "-C", checkout, "remote", "add", "upstream",
+                    "git@github.com:other/upstream.git"], check=True)
+    cmd = [APP, "sync", "--discussions", "fixture"]
+    sync = subprocess.check_output(cmd, env=env, text=True)
+    assert "2 remotes checked" in sync and "Behind 3" in sync, sync
+    interact(env, [
+        (b"", b"MNEMOSYNE"),
+        (b"5", b"Handle resize"),
+        (b"6", b"Improve layout"),
+        (b"/example/remote-name\n", b"1 matches"),
+        (b"p", b"Priority:"),
+        (b"1\n", b"Priority updated locally"),
+        (b"t", b"Task title"),
+        (b"Reply to review\n", b"Priority:"),
+        (b"0\n", b"Saved to fixture"),
+        (b"\n", b"example/remote-name#8"),
+    ])
+    failed = subprocess.run(cmd, env=dict(env, FAIL_REVIEW="1"), capture_output=True, text=True)
+    assert failed.returncode and "2 failed" in failed.stdout, failed
+    interact(env, [(b"", b"MNEMOSYNE"), (b"7", b"Failed"), (b"6", b"Improve layout"),
+                   (b"\n", b"Priority P1"), (b"j", b"Reply to review"), (b"j", b"Please revise"),
+                   (b"j", b"Inline detail"), (b"jjjjj", b"Final message")])
+    print("PASS: paged issues and PRs, origin vs upstream, comparison, review history, linked follow-ups and failure recovery")
+
+
 def integration(root):
     key = root / "key"
     key.write_bytes(os.urandom(32))
@@ -121,6 +157,7 @@ def integration(root):
     assert subprocess.run([APP, "verify", broken], env=env, capture_output=True).returncode != 0
     print("PASS: discovery, reopen, multiline paste, tasks, terminal restore, encrypted backup and corruption rejection")
     check_tracking(root, env)
+    check_github(root, env)
 
 
 if __name__ == "__main__":

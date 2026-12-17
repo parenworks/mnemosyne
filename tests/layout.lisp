@@ -66,7 +66,15 @@
       (tx:transact (writer b) (fields (id project) :entry/title wide-name))
       (add-entry b project "Journal title" "One line" :source "IRC")
       (add-entry b project "Plan next release" "" :priority 1)
-      (loop for index from 1 to 4 do
+      (dolist (kind '("issue" "pr" "sync"))
+        (tx:transact (writer b)
+                     (if (equal kind "sync")
+                         (observation project "origin" "sample/Tools" "Behind 2" "abc" "Release v1")
+                         (fields :item :entry/kind kind :entry/created 0 :entry/title wide-name
+                                 :remote/project (id project) :remote/number 40
+                                 :remote/author "someone" :remote/state "Open" :remote/updated "2026"
+                                 :remote/repo "sample/Tools" :journal/body "Discussion"))))
+      (loop for index from 1 to 7 do
         (go-to-tab ui index)
         (let ((overflow
                 (loop for width from 36 to 210

@@ -1,6 +1,6 @@
 (asdf:defsystem "mnemosyne"
   :description "A local development register and journal backed by Kairos"
-  :version "0.1.0"
+  :version "0.2.0"
   :depends-on ("kairos" "sb-posix" "yason")
   :serial t
   :components ((:module "src"
@@ -9,6 +9,7 @@
                              (:file "register")
                              (:file "projects")
                              (:file "github")
+                             (:file "sync")
                              (:file "screen")
                              (:file "terminal")
                              (:file "main"))))

@@ -16,7 +16,7 @@
 (defmethod parent-project ((item project) ui)
   item)
 
-(defmethod parent-project ((item journal-entry) ui)
+(defmethod parent-project ((item entry) ui)
   (read-entry (tx:transactor-db (writer (book ui))) (project-id item)))
 
 (defun fmt (control &rest arguments)
@@ -70,13 +70,27 @@
                         (+ (* 5 (position (task-state item) states :test #'equal))
                            (priority item))))))
 
+(defun ordered-items (book kind)
+  (stable-sort (sort (entries book kind) #'string> :key #'updated)
+               #'< :key (lambda (item)
+                          (+ (if (equal (remote-state item) "Open") 0 10)
+                             (or (priority item) 5)))))
+
+(defun attention-p (book project)
+  (or (not (equal "Clean" (git-state project)))
+      (let ((check (last-origin-check book project)))
+        (and check (not (equal (title check) "Matched"))))))
+
 (defun rows (ui)
   (let* ((book (book ui))
          (items (ecase (tab ui)
                   (1 (projects book))
-                  (2 (remove "Clean" (projects book) :test #'equal :key #'git-state))
+                  (2 (remove-if-not (lambda (p) (attention-p book p)) (projects book)))
                   (3 (ordered-tasks book))
-                  (4 (sort (entries book "note") #'> :key #'id)))))
+                  (4 (sort (entries book "note") #'> :key #'id))
+                  (5 (ordered-items book "issue"))
+                  (6 (ordered-items book "pr"))
+                  (7 (sort (entries book "sync") #'> :key #'id)))))
     (unless (equal "" (query ui))
       (setf items (remove-if-not
                    (lambda (item)
@@ -87,8 +101,23 @@
     items))
 
 (defmethod row-fields ((item project) ui)
-  (list :project (title item) :state (git-state item) :owner (origin item)
-        :branch (branch item) :head (fit (head item) 8)))
+  (let ((check (last-origin-check (book ui) item)))
+    (list :project (title item) :owner (origin item)
+          :state (if check
+                     (fmt "~A*~A" (if (or (search "Edit" (git-state item))
+                                           (search "Modified" (git-state item))) "Edit " "")
+                          (title check))
+                     (git-state item))
+          :branch (branch item) :head (fit (head item) 8))))
+
+(defmethod row-fields ((item github-item) ui)
+  (list :priority (if (priority item) (fmt "P~D" (priority item)) "-")
+        :state (remote-state item) :repo (repository item)
+        :number (fmt "#~D" (item-number item)) :title (title item)))
+
+(defmethod row-fields ((item sync-record) ui)
+  (list :time (subseq (timestamp (created item)) 0 16) :repo (repository item)
+        :state (title item) :ref (branch item)))
 
 (defmethod row-fields ((item journal-entry) ui)
   (list :source (source item) :project (title (parent-project item ui)) :title (title item)))
@@ -99,10 +128,14 @@
 
 (defmethod detail-lines ((item project) ui)
   (let* ((view (tx:transactor-db (writer (book ui))))
+         (check (last-origin-check (book ui) item))
          (links (tx:view-lookup-value view :journal/project (id item))))
     (append (list (title item) (location item) ""
                   (fmt "Origin   ~A" (origin item)) (fmt "Branch   ~A" (branch item))
                   (fmt "Git      ~A" (git-state item)) (head item) "")
+            (when check
+              (list (fmt "Origin at ~A" (timestamp (created check)))
+                    (title check) (body check) ""))
             (loop for ref in (sort (copy-list links) #'> :key #'d:datom-e)
                   for link = (read-entry view (d:datom-e ref))
                   collect (if (typep link 'task)
@@ -115,14 +148,40 @@
           (uiop:split-string (body item) :separator '(#\Newline))))
 
 (defmethod detail-lines ((item task) ui)
-  (cons (fmt "P~D  /  ~A" (priority item) (task-state item)) (call-next-method)))
+  (append (list (fmt "P~D  /  ~A" (priority item) (task-state item)))
+          (when (task-item item)
+            (let ((linked (read-entry (tx:transactor-db (writer (book ui))) (task-item item))))
+              (list (fmt "~A   ~A" (github-label linked) (remote-state linked)) (title linked))))
+          (call-next-method)))
+
+(defmethod detail-lines ((item sync-record) ui)
+  (list (repository item) (timestamp (created item)) (title item)
+        (fmt "~A / ~A" (remote-name item) (branch item))
+        (fmt "Local   ~A" (head item)) (fmt "Remote  ~A" (remote-tip item)) (body item)))
+
+(defmethod detail-lines ((item github-item) ui)
+  (append
+   (list (github-label item) (title item)
+         (fmt "~A  /  ~A  /  ~A" (remote-state item) (author item) (updated item))
+         (fmt "https://github.com/~A/~A/~D" (repository item)
+              (if (typep item 'issue) "issues" "pull") (item-number item))
+         (if (priority item) (fmt "Priority P~D" (priority item)) "No priority assigned"))
+   (loop for task in (related-entries (book ui) :task/item (id item))
+         collect (fmt "Follow-up P~D  ~A  ~A" (priority task) (task-state task) (title task)))
+   (list "" (if (downloaded item)
+                (fmt "Discussion saved ~A   /   h refresh" (timestamp (downloaded item)))
+                "h Download comments and reviews"))
+   (uiop:split-string (body item) :separator '(#\Newline))
+   (when (discussion item)
+     (cons "" (if (equal (discussion item) "") (list "No comments or reviews.")
+                  (uiop:split-string (discussion item) :separator '(#\Newline)))))))
 
 (defun table-columns (tab width)
   "Return (key label cells) specs. A missing size shares the remaining cells."
   (ecase tab
     ((1 2)
      `((:project "PROJECT")
-       (:state "GIT / CACHED" ,(min 22 (max 18 (floor width 5))))
+       (:state "GIT / *ORIGIN" ,(min 22 (max 18 (floor width 5))))
        ,@(when (>= width 64) `((:owner "OWNER" ,(min 18 (max 11 (floor width 7))))))
        ,@(when (>= width 50) '((:branch "BRANCH")))
        ,@(when (>= width 76) '((:head "HEAD" 8)))))
@@ -131,7 +190,15 @@
          (:title "WORK")))
     (4 `((:source "SOURCE" ,(min 20 (max 9 (floor width 6))))
          ,@(when (>= width 48) `((:project "PROJECT" ,(floor width 3))))
-         (:title "JOURNAL")))))
+         (:title "JOURNAL")))
+    ((5 6) `((:priority "PRI" 3) (:number "ITEM" 7)
+             ,@(when (>= width 48) '((:state "STATE" 6)))
+             ,@(when (>= width 58) `((:repo "REPOSITORY" ,(floor width 3))))
+             (:title ,(if (= tab 5) "ISSUE" "PULL REQUEST"))))
+    (7 `(,@(when (>= width 60) '((:time "UTC" 16)))
+         (:state "LOCAL VS REMOTE" 18)
+         ,@(when (>= width 80) `((:ref "BRANCH" ,(floor width 5))))
+         (:repo "REPOSITORY")))))
 
 (defun column-layout (tab width items)
   ;; Budget for the selection marker and gutters once per frame, not per row.
@@ -193,11 +260,13 @@
 
 (defun tab-bar (ui width)
   (with-output-to-string (s)
-    (loop for label in (if (< width 50) '("Repos" "Git" "Work" "Notes")
-                           '("Projects" "Attention" "Tasks" "Journal"))
+    (loop for label in (cond ((< width 49) '("Git" "Att" "Do" "Log" "Iss" "PR" "GH"))
+                             ((< width 71) '("Repo" "Git" "Task" "Log" "Iss" "PR" "Sync"))
+                             (t '("Projects" "Attention" "Tasks" "Journal" "Issues" "PRs" "Sync")))
           for i from 1
           do (write-string (paint (if (= i (tab ui)) :mint :quiet)
-                                  (fmt "~D ~A~A" i label (if (< width 60) " " "    "))) s))))
+                                  (fmt "~D~A~A~A" i (if (< width 49) "" " ") label
+                                       (cond ((>= width 90) "    ") ((>= width 71) "  ") (t " ")))) s))))
 
 (defun display-table (ui items current width height out)
   (let* ((side (if (and current (>= width 114))
@@ -247,9 +316,12 @@
         (write-line (tab-bar ui width) out)
         (line :strong
               (if (equal (query ui) "")
-                  (fmt "Projects ~D    Tasks ~D    Journal ~D    Git refs: local cache"
-                       (length (entries (book ui) "project")) (length (entries (book ui) "task"))
-                       (length (entries (book ui) "note")))
+                  (case (tab ui)
+                    ((5 6) (fmt "~D item~:P    Open first, then priority and last update" (length items)))
+                    (7 (fmt "~D check~:P   /   Newest first   /   Enter for details" (length items)))
+                    (t (fmt "Projects ~D    Tasks ~D    Journal ~D    Git: cached   * last origin check"
+                            (length (entries (book ui) "project")) (length (entries (book ui) "task"))
+                            (length (entries (book ui) "note")))))
                   (fmt "Filter: ~A    ~D matches" (query ui) (length items))))
         (line :quiet rule)
         (if detail
@@ -268,11 +340,14 @@
                              (concatenate 'string prefix
                                           (path-summary (location current) (- width (length prefix))))))
                           (current (fmt "~D/~D   ~A" (1+ (cursor ui)) (length items) (title current)))
+                          ((>= (tab ui) 5) "Use u on a project or G for all repositories.")
                           (t "Choose a project on tab 1 to get started.")))
         (line :mint (if (github-lines ui)
                         "a Save to local journal   g Check again   Esc Back"
                         (case (tab ui)
                           (3 "p Priority   s Status   t Task   n Note   B Backup")
                           (4 "y Copy text   n Note   t Task   B Backup")
-                          (t "g GitHub   n Note   t Task   r Refresh Git   B Backup"))))
+                          ((5 6) "h Discussion   p Priority   t Follow-up   G Sync all")
+                          (7 "G Sync all   Enter View check")
+                          (t "u Sync   G Sync all   g Preview   n Note   t Task   r Git   B Backup"))))
         (write-string (paint :quiet (fit "j/k Move   Enter Details   / Filter   Esc Back   q Quit" width)) out)))))
