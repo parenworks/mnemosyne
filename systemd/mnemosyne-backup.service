@@ -1,0 +1,13 @@
+[Unit]
+Description=Mnemosyne verified encrypted backup
+StartLimitIntervalSec=2h
+StartLimitBurst=5
+
+[Service]
+Type=oneshot
+UMask=0077
+Environment=PATH=/usr/local/bin:/usr/bin
+EnvironmentFile=%h/.config/mnemosyne/jobs.env
+ExecStart=%h/SourceCode/mnemosyne/bin/mnemo backup-to ${MNEMOSYNE_DESTINATION}
+Restart=on-failure
+RestartSec=15min

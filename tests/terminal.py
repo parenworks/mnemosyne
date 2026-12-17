@@ -91,8 +91,13 @@ def check_github(root, env):
     cmd = [APP, "sync", "--discussions", "fixture"]
     sync = subprocess.check_output(cmd, env=env, text=True)
     assert "2 remotes checked" in sync and "Behind 3" in sync, sync
+    subprocess.run(cmd, env=dict(env, CHANGED="yes"), check=True, capture_output=True)
     interact(env, [
         (b"", b"MNEMOSYNE"),
+        (b"8", b"Conflict"),
+        (b"9\n", b"Release: v1 -> v2"),
+        (b"j", b"#8 reviews: 1 -> 2"),
+        (b"k", b"#1 comments: 1 -> 3"),
         (b"5", b"Handle resize"),
         (b"6", b"Improve layout"),
         (b"/example/remote-name\n", b"1 matches"),
@@ -102,13 +107,72 @@ def check_github(root, env):
         (b"Reply to review\n", b"Priority:"),
         (b"0\n", b"Saved to fixture"),
         (b"\n", b"example/remote-name#8"),
+        (b"[", b"READ ONLY"),
+        (b"n", b"Read only."),
+        (b"L", b"Live register"),
     ])
     failed = subprocess.run(cmd, env=dict(env, FAIL_REVIEW="1"), capture_output=True, text=True)
     assert failed.returncode and "2 failed" in failed.stdout, failed
     interact(env, [(b"", b"MNEMOSYNE"), (b"7", b"Failed"), (b"6", b"Improve layout"),
-                   (b"\n", b"Priority P1"), (b"j", b"Reply to review"), (b"j", b"Please revise"),
-                   (b"j", b"Inline detail"), (b"jjjjj", b"Final message")])
+                   (b"\n", b"Priority P1"), (b"j", b"Reply to review"), (b"jj", b"Please revise"),
+                   (b"jj", b"Inline detail"), (b"jjjjj", b"Final message")])
     print("PASS: paged issues and PRs, origin vs upstream, comparison, review history, linked follow-ups and failure recovery")
+
+
+def check_automation(root, env):
+    backups = root / "mounted destination"
+    backups.mkdir()
+    env = dict(env, MNEMOSYNE_DB=str(root / "plaintext.log"))
+    env.pop("MNEMOSYNE_AGENT", None)
+    env.pop("MNEMOSYNE_KEY_FILE")
+    env.pop("MNEMOSYNE_BACKUP_KEY_FILE", None)
+
+    def invoke(*args, fail=False, text=None):
+        result = subprocess.run([APP, *args], env=env, capture_output=True, text=True, input=text)
+        assert (result.returncode != 0) == fail, (args, result.stdout, result.stderr)
+        return result.stdout
+
+    invoke("scan")
+    checkout = root / "fixture"
+    payload = '{"summary":"Selected summary","project":"mnemosyne","source":"Not imported"}'
+    for invalid in ('{}', '{"summary":" "}', '{"summary":false}', '[]', payload + '{}', '{'):
+        invoke("agent-hook", checkout, text=invalid, fail=True)
+    invoke("agent-hook", root, text=payload, fail=True)
+    invoke("agent-hook", "fixture", text=payload, fail=True)
+    assert "SKIPPED" in invoke("agent-hook", checkout, text='{"summary":null}')
+    assert ", 0 notes at " in invoke("scan")
+    assert "SAVED" in invoke("agent-hook", checkout, text=payload)
+    assert "DUPLICATE" in invoke("capture", "fixture", text="Selected summary")
+    assert ", 1 note at " in invoke("scan")
+    assert b"Not imported" not in Path(env["MNEMOSYNE_DB"]).read_bytes()
+    env["MNEMOSYNE_AGENT"] = "reviewer"
+    assert "SAVED" in invoke("capture", "fixture", text="Manual summary")
+    assert "DUPLICATE" in invoke("agent-hook", checkout, text='{"summary":"Manual summary"}')
+    assert b"Agent: reviewer" in Path(env["MNEMOSYNE_DB"]).read_bytes()
+    invoke("remember", "NAS", backups, fail=True)
+    invoke("remember", "external", backups, "--local")
+    invoke("backup-to", "external", fail=True)
+    assert not list(backups.glob("*.kdb"))
+    env["MNEMOSYNE_BACKUP_KEY_FILE"] = str(root / "key")
+    invoke("backup-to", "external")
+    archive, = backups.glob("*.kdb")
+    assert b"Selected summary" not in archive.read_bytes()
+    invoke("verify", archive)
+    copy = root / "automation-copy"
+    invoke("restore", archive, copy)
+    assert "not yet verified" not in invoke("destinations")
+    env.pop("MNEMOSYNE_BACKUP_KEY_FILE")
+    invoke("verify", archive, fail=True)
+    restored = dict(env, MNEMOSYNE_DB=str(copy / "register.log"), MNEMOSYNE_KEY_FILE=str(root / "key"))
+    interact(restored, [(b"", b"MNEMOSYNE"), (b"4", b"Agent"), (b"/Selected summary\n", b"1 matches"),
+                        (b"\n", b"Selected summary"), (b"M", b"external"),
+                        (b"1jA", b"Decision title"), (b"Shared API\n", b"Ctrl-S Save"),
+                        (b"Preserve API compatibility\x13", b"ADR 0001"),
+                        (b"1jd", b"blocked by which project"), (b"mnemosyne\n", b"waiting for"),
+                        (b"New API\n", b"fixture needs mnemosyne"), (b"x", b"Dependency resolved"),
+                        (b"H", b"History: bN"), (b"b1\n", b"READ ONLY b1"),
+                        (b"0", b"No matching entries"), (b"L", b"ADR 0001")])
+    print("PASS: summary selection, duplicate hook, local mount checks, fail-closed encryption and restored data")
 
 
 def integration(root):
@@ -116,6 +180,7 @@ def integration(root):
     key.write_bytes(os.urandom(32))
     env = dict(os.environ, MNEMOSYNE_DB=str(root / "register.log"), MNEMOSYNE_ROOT=str(root),
                MNEMOSYNE_KEY_FILE=str(key), NO_COLOR="1")
+    env.pop("MNEMOSYNE_BACKUP_KEY_FILE", None)
     subprocess.run(["git", "init", "-q", "-b", "main", root / "fixture"], check=True)
     (root / "lisp").mkdir()
     (root / "lisp/alias").symlink_to(root / "fixture")
@@ -158,6 +223,7 @@ def integration(root):
     print("PASS: discovery, reopen, multiline paste, tasks, terminal restore, encrypted backup and corruption rejection")
     check_tracking(root, env)
     check_github(root, env)
+    check_automation(root, env)
 
 
 if __name__ == "__main__":

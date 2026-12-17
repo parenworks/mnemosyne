@@ -7,17 +7,25 @@ from pathlib import Path
 import sys
 
 args = sys.argv[1:]
+changed = bool(os.getenv("CHANGED"))
 assert args[:3] == ["api", "--hostname", "github.com"]
 if args[3] == "graphql":
     assert args[5].startswith("query=query(") and "mutation" not in args[5]
     fields = dict(arg.split("=", 1) for arg in args[7::2])
+    if "pullRequest(number:" in args[5]:
+        assert "pullRequest(number:8)" in args[5]
+        info = dict(mergeable="CONFLICTING", reviews={"totalCount": 2 if changed else 1},
+                    reviewThreads={"totalCount": 1})
+        print(json.dumps({"data": {"repository": {"p0": info}}}))
+        sys.exit(0)
     assert fields["branch"] == "refs/heads/main"
     flag = Path(__file__).with_name("retry-once")
     if not flag.exists():
         flag.touch()
         sys.exit(124)
     repo = dict(nameWithOwner=fields["owner"] + "/" + fields["repo"],
-                ref={"target": {"oid": "b" * 40}},
+                ref={"target": {"oid": ("a" if changed else "b") * 40}},
+                latestRelease={"tagName": "v2" if changed else "v1"},
                 issues={"totalCount": 1}, pullRequests={"totalCount": 1})
     print(json.dumps({"data": {"repository": repo}}))
     sys.exit(0)
@@ -25,7 +33,7 @@ if args[3] == "graphql":
 assert args[3:5] == ["--method", "GET"]
 endpoint = args[5]
 if "/compare/" in endpoint:
-    assert endpoint.endswith("..." + "b" * 40 + "?per_page=1")
+    assert endpoint.endswith("..." + ("a" if changed else "b") * 40 + "?per_page=1")
     print(json.dumps(dict(ahead_by=3, behind_by=0)))
     sys.exit(0)
 
@@ -38,7 +46,8 @@ def event(day, text, **other):
 
 if "/issues?" in endpoint:
     title = "Unpublished change" if os.getenv("FAIL_REVIEW") else "Improve layout"
-    pages = [[dict(number=1, state="open", title="Handle resize", updated_at="2026-01-01")],
+    pages = [[dict(number=1, state="open", title="Handle resize", updated_at="2026-01-01",
+                   comments=3 if changed else 1)],
              [dict(number=8, state="open", title=title, updated_at="2026-01-03", pull_request={})]]
 elif endpoint.endswith("/reviews?per_page=100"):
     if os.getenv("FAIL_REVIEW"):

@@ -48,6 +48,30 @@
   (loop for key in keys while object do (setf object (gethash key object)))
   object)
 
+(defun annotate-pulls (owner name items)
+  ;; The REST issues index omits PR review and mergeability information.
+  ;; Fetch metadata in bounded batches without downloading private threads.
+  (loop for tail = (remove-if-not (lambda (item) (gethash "pull_request" item)) items)
+          then (nthcdr 40 tail)
+        while tail
+        for batch = (subseq tail 0 (min 40 (length tail)))
+        for query = (with-output-to-string (out)
+                      (write-string "query($owner:String!,$repo:String!){repository(owner:$owner,name:$repo){" out)
+                      (loop for item in batch for i from 0
+                            do (format out "p~D:pullRequest(number:~D){mergeable reviews{totalCount} reviewThreads{totalCount}} "
+                                       i (gethash "number" item)))
+                      (write-string "}}" out))
+        for result = (github-read (list "graphql" "-f" (concatenate 'string "query=" query)
+                                        "-f" (concatenate 'string "owner=" owner)
+                                        "-f" (concatenate 'string "repo=" name)))
+        do (when (gethash "errors" result) (error "Incomplete review information."))
+           (loop for item in batch for i from 0
+                 for node = (json-at result "data" "repository" (format nil "p~D" i))
+                 do (unless node (error "PR missing from GitHub."))
+                    (setf (gethash "reviews" item) (json-at node "reviews" "totalCount")
+                          (gethash "threads" item) (json-at node "reviewThreads" "totalCount")
+                          (gethash "mergeable" item) (gethash "mergeable" node)))))
+
 (defun github-items (connection label)
   (let ((count (gethash "totalCount" connection))
         (items (gethash "nodes" connection)))

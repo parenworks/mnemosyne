@@ -1,7 +1,8 @@
 (in-package #:mnemosyne)
 
 (defclass console ()
-  ((book :initarg :book :reader book)
+  ((book :initarg :book :accessor book)
+   (present :initform nil :accessor present)
    (tab :initform 1 :accessor tab)
    (query :initform "" :accessor query)
    (cursor :initform 0 :accessor cursor)
@@ -17,7 +18,7 @@
   item)
 
 (defmethod parent-project ((item entry) ui)
-  (read-entry (tx:transactor-db (writer (book ui))) (project-id item)))
+  (entry-by-id (book ui) (project-id item)))
 
 (defun fmt (control &rest arguments)
   (apply #'format nil control arguments))
@@ -90,7 +91,12 @@
                   (4 (sort (entries book "note") #'> :key #'id))
                   (5 (ordered-items book "issue"))
                   (6 (ordered-items book "pr"))
-                  (7 (sort (entries book "sync") #'> :key #'id)))))
+                  (7 (sort (entries book "sync") #'> :key #'id))
+                  (8 (today-items book))
+                  (9 (latest-changes book))
+                  (0 (decisions book))
+                  (:links (sort (entries book "dependency") #'> :key #'id))
+                  (:backups (entries book "destination")))))
     (unless (equal "" (query ui))
       (setf items (remove-if-not
                    (lambda (item)
@@ -112,12 +118,35 @@
 
 (defmethod row-fields ((item github-item) ui)
   (list :priority (if (priority item) (fmt "P~D" (priority item)) "-")
-        :state (remote-state item) :repo (repository item)
+        :state (if (and (equal "Open" (remote-state item)) (equal "CONFLICTING" (merge-status item)))
+                   "Clash" (remote-state item)) :repo (repository item)
         :number (fmt "#~D" (item-number item)) :title (title item)))
 
 (defmethod row-fields ((item sync-record) ui)
   (list :time (subseq (timestamp (created item)) 0 16) :repo (repository item)
-        :state (title item) :ref (branch item)))
+        :state (title item) :ref (branch item)
+        :title (if (eql (tab ui) 9)
+                   (fmt "~D  /  ~A" (1+ (count #\Newline (changes item))) (changes item))
+                   (changes item))))
+
+(defmethod row-fields ((item dependency) ui)
+  (list :state (dependency-state item) :title (dependency-label (book ui) item)))
+
+(defmethod row-fields ((item destination) ui)
+  (declare (ignore ui))
+  (list :project (title item) :title (destination-path item)
+        :time (if (verified-at item) (subseq (timestamp (verified-at item)) 0 16) "Not yet")))
+
+(defun today-fields (item ui)
+  (let ((work (typep item '(or github-item task))))
+    (list :priority (if (and work (priority item)) (fmt "P~D" (priority item)) "-")
+          :state (today-state (book ui) item)
+          :project (title (parent-project item ui))
+          :title (typecase item
+                   (github-item (fmt "~A  ~A" (github-label item) (title item)))
+                   (dependency (dependency-label (book ui) item))
+                   (project (fmt "~A / ~A" (title item) (branch item)))
+                   (t (title item))))))
 
 (defmethod row-fields ((item journal-entry) ui)
   (list :source (source item) :project (title (parent-project item ui)) :title (title item)))
@@ -127,7 +156,7 @@
         :project (title (parent-project item ui)) :title (title item)))
 
 (defmethod detail-lines ((item project) ui)
-  (let* ((view (tx:transactor-db (writer (book ui))))
+  (let* ((view (register-view (book ui)))
          (check (last-origin-check (book ui) item))
          (links (tx:view-lookup-value view :journal/project (id item))))
     (append (list (title item) (location item) ""
@@ -136,6 +165,8 @@
             (when check
               (list (fmt "Origin at ~A" (timestamp (created check)))
                     (title check) (body check) ""))
+            (loop for edge in (blockers (book ui) (id item))
+                  collect (dependency-label (book ui) edge))
             (loop for ref in (sort (copy-list links) #'> :key #'d:datom-e)
                   for link = (read-entry view (d:datom-e ref))
                   collect (if (typep link 'task)
@@ -149,15 +180,27 @@
 
 (defmethod detail-lines ((item task) ui)
   (append (list (fmt "P~D  /  ~A" (priority item) (task-state item)))
+          (loop for edge in (blockers (book ui) (project-id item))
+                collect (dependency-label (book ui) edge))
           (when (task-item item)
-            (let ((linked (read-entry (tx:transactor-db (writer (book ui))) (task-item item))))
+            (let ((linked (entry-by-id (book ui) (task-item item))))
               (list (fmt "~A   ~A" (github-label linked) (remote-state linked)) (title linked))))
           (call-next-method)))
 
 (defmethod detail-lines ((item sync-record) ui)
-  (list (repository item) (timestamp (created item)) (title item)
-        (fmt "~A / ~A" (remote-name item) (branch item))
-        (fmt "Local   ~A" (head item)) (fmt "Remote  ~A" (remote-tip item)) (body item)))
+  (append (list (repository item) (timestamp (created item)) (title item))
+          (unless (equal "" (changes item))
+            (uiop:split-string (changes item) :separator '(#\Newline)))
+          (list (fmt "~A / ~A" (remote-name item) (branch item))
+                (fmt "Local   ~A" (head item)) (fmt "Remote  ~A" (remote-tip item)) (body item))))
+
+(defmethod detail-lines ((item dependency) ui)
+  (list (dependency-label (book ui) item) (dependency-state item) (timestamp (created item))))
+
+(defmethod detail-lines ((item destination) ui)
+  (declare (ignore ui))
+  (list (title item) (destination-path item) (mount-identity item)
+        (if (verified-at item) (fmt "Verified ~A" (timestamp (verified-at item))) "Not yet verified")))
 
 (defmethod detail-lines ((item github-item) ui)
   (append
@@ -166,6 +209,7 @@
          (fmt "https://github.com/~A/~A/~D" (repository item)
               (if (typep item 'issue) "issues" "pull") (item-number item))
          (if (priority item) (fmt "Priority P~D" (priority item)) "No priority assigned"))
+   (when (merge-status item) (list (fmt "Merge: ~A" (merge-status item))))
    (loop for task in (related-entries (book ui) :task/item (id item))
          collect (fmt "Follow-up P~D  ~A  ~A" (priority task) (task-state task) (title task)))
    (list "" (if (downloaded item)
@@ -188,9 +232,16 @@
     (3 `((:priority "PRI" 3) (:state "STATUS" 8)
          ,@(when (>= width 48) `((:project "PROJECT" ,(floor width 3))))
          (:title "WORK")))
-    (4 `((:source "SOURCE" ,(min 20 (max 9 (floor width 6))))
+    ((0 4) `((:source "SOURCE" ,(min 20 (max 9 (floor width 6))))
          ,@(when (>= width 48) `((:project "PROJECT" ,(floor width 3))))
-         (:title "JOURNAL")))
+         (:title ,(if (zerop tab) "DECISION" "JOURNAL"))))
+    (8 `((:priority "PRI" 3) (:state "STATUS" ,(min 18 (max 9 (floor width 5))))
+         ,@(when (>= width 54) `((:project "PROJECT" ,(min 32 (floor width 4)))))
+         (:title "TODAY")))
+    (9 `((:repo "REPOSITORY" ,(min 38 (floor width 3))) (:title "WHAT CHANGED")))
+    (:links '((:state "STATE" 9) (:title "DEPENDENCIES")))
+    (:backups `((:project "NAME" ,(min 28 (floor width 3)))
+                ,@(when (>= width 60) '((:time "VERIFIED UTC" 16))) (:title "DESTINATION")))
     ((5 6) `((:priority "PRI" 3) (:number "ITEM" 7)
              ,@(when (>= width 48) '((:state "STATE" 6)))
              ,@(when (>= width 58) `((:repo "REPOSITORY" ,(floor width 3))))
@@ -259,14 +310,20 @@
     (wrap lines width)))
 
 (defun tab-bar (ui width)
-  (with-output-to-string (s)
-    (loop for label in (cond ((< width 49) '("Git" "Att" "Do" "Log" "Iss" "PR" "GH"))
-                             ((< width 71) '("Repo" "Git" "Task" "Log" "Iss" "PR" "Sync"))
-                             (t '("Projects" "Attention" "Tasks" "Journal" "Issues" "PRs" "Sync")))
-          for i from 1
-          do (write-string (paint (if (= i (tab ui)) :mint :quiet)
-                                  (fmt "~D~A~A~A" i (if (< width 49) "" " ") label
-                                       (cond ((>= width 90) "    ") ((>= width 71) "  ") (t " ")))) s))))
+  (let* ((wide (>= width 110))
+         (labels (if wide
+                     '("Projects" "Attention" "Tasks" "Journal" "Issues" "PRs" "Sync" "Today"
+                       "Changes" "ADRs" "Links" "Backups")
+                     '("Repo" "Git" "Work" "Log" "Iss" "PR" "Sync" "Today" "New" "ADR" "Links" "Bkp")))
+         (tabs '(1 2 3 4 5 6 7 8 9 0 :links :backups))
+         (selected (position (tab ui) tabs))
+         (start (if (< width 76) (* 4 (floor selected 4)) 0)))
+    (with-output-to-string (s)
+      (loop for label in labels for key across "1234567890DM" for i from 0
+            when (or (>= width 76) (<= start i (+ start 3)))
+              do (write-string (paint (if (= i selected) :mint :quiet)
+                                      (fmt "~C~A~A~A" key (if wide " " "") label
+                                           (if (>= width 136) "   " " "))) s)))))
 
 (defun display-table (ui items current width height out)
   (let* ((side (if (and current (>= width 114))
@@ -286,7 +343,8 @@
                (selected (and item (eq current item)))
                (line (if item
                          (fmt "~A ~A" (if selected ">" " ")
-                              (table-line columns gap (row-fields item ui)))
+                              (table-line columns gap (if (eql (tab ui) 8)
+                                                          (today-fields item ui) (row-fields item ui))))
                          (fit (if (and (null items) (zerop i)) "  No matching entries" "") table t))))
           (write-string (paint (cond (selected :focus)
                                      ((and (typep item 'task) (< (priority item) 2)) :warn)
@@ -310,15 +368,22 @@
     (with-output-to-string (out)
       (flet ((line (style text) (write-line (paint style (fit text width)) out)))
         (write-string (paint :brand " MNEMOSYNE ") out)
-        (line :quiet (fit (fmt "  LOCAL  /  ~A    Development register    Kairos b~D"
-                               (subseq (timestamp (get-universal-time)) 0 10) (basis (book ui)))
-                          (- width 11)))
+        (line :quiet (fit (if (present ui)
+                             (fmt "  ~A" (history-label (book ui)))
+                             (fmt "  LOCAL  /  ~A    Development register    Kairos b~D"
+                                  (subseq (timestamp (get-universal-time)) 0 10) (basis (book ui))))
+                         (- width 11)))
         (write-line (tab-bar ui width) out)
         (line :strong
               (if (equal (query ui) "")
                   (case (tab ui)
                     ((5 6) (fmt "~D item~:P    Open first, then priority and last update" (length items)))
                     (7 (fmt "~D check~:P   /   Newest first   /   Enter for details" (length items)))
+                    (8 (fmt "Today   ~D entries   /   Actionable first, then waiting and blocked" (length items)))
+                    (9 "What's changed   /   Latest successful comparison per remote")
+                    (0 "Architectural decision register")
+                    (:links "Project dependencies   /   Select a blocker to resolve")
+                    (:backups "Backup destinations   /   Confirm mount before saving")
                     (t (fmt "Projects ~D    Tasks ~D    Journal ~D    Git: cached   * last origin check"
                             (length (entries (book ui) "project")) (length (entries (book ui) "task"))
                             (length (entries (book ui) "note")))))
@@ -340,14 +405,21 @@
                              (concatenate 'string prefix
                                           (path-summary (location current) (- width (length prefix))))))
                           (current (fmt "~D/~D   ~A" (1+ (cursor ui)) (length items) (title current)))
-                          ((>= (tab ui) 5) "Use u on a project or G for all repositories.")
+                          ((eql (tab ui) 9) "No changes since the last comparison. First sync sets a baseline.")
+                          ((eql (tab ui) 8) "Nothing outstanding in the current register.")
+                          ((member (tab ui) '(5 6 7)) "Use u on a project or G for all repositories.")
                           (t "Choose a project on tab 1 to get started.")))
-        (line :mint (if (github-lines ui)
-                        "a Save to local journal   g Check again   Esc Back"
-                        (case (tab ui)
+        (line :mint (cond ((present ui) "[ Earlier   ] Later   H Jump   L Live")
+                          ((github-lines ui) "a Save to local journal   g Check again   Esc Back")
+                          (t (case (tab ui)
+                          (0 "A New decision   1 Choose project")
+                          (8 "p Priority   s Status   t Follow-up   h Discussion   u Sync")
+                          (9 "Enter Changes   7 All checks   H History")
+                          (:links "x Resolve   d Add blocker   1 Choose project")
+                          (:backups "m Remember directory   b Back up here   B One-off backup")
                           (3 "p Priority   s Status   t Task   n Note   B Backup")
                           (4 "y Copy text   n Note   t Task   B Backup")
                           ((5 6) "h Discussion   p Priority   t Follow-up   G Sync all")
                           (7 "G Sync all   Enter View check")
-                          (t "u Sync   G Sync all   g Preview   n Note   t Task   r Git   B Backup"))))
-        (write-string (paint :quiet (fit "j/k Move   Enter Details   / Filter   Esc Back   q Quit" width)) out)))))
+                          (t "u Sync   G Sync all   g Preview   n Note   t Task   A ADR   d Blocker   r Git   B Backup")))))
+        (write-string (paint :quiet (fit "j/k Move  Enter Details  / Filter  Esc Back  q Quit  H History  D Links  M Backups" width)) out)))))

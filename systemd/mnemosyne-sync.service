@@ -1,0 +1,10 @@
+[Unit]
+Description=Read-only Mnemosyne GitHub refresh
+
+[Service]
+Type=oneshot
+UMask=0077
+Environment=PATH=/usr/local/bin:/usr/bin
+EnvironmentFile=-%h/.config/mnemosyne/jobs.env
+ExecStart=%h/SourceCode/mnemosyne/bin/mnemo sync $MNEMOSYNE_PROJECTS
+StandardOutput=null

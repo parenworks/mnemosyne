@@ -37,12 +37,40 @@
           do (kairos/schema:register-attribute schema a))
     schema))
 
-(defun schema ()
+(defun sync-schema ()
   (add-sync-schema (original-schema)))
 
+(defun add-workspace-schema (schema)
+  (let ((extra (kairos:defschema
+                 (:sync/release :db.type/string)
+                 (:sync/changes :db.type/string)
+                 (:remote/comments :db.type/integer)
+                 (:remote/reviews :db.type/integer)
+                 (:remote/threads :db.type/integer)
+                 (:remote/conflict :db.type/string)
+                 (:dependency/project :db.type/ref)
+                 (:dependency/target :db.type/ref)
+                 (:dependency/state :db.type/string)
+                 (:backup/directory :db.type/string)
+                 (:backup/mount :db.type/string)
+                 (:backup/verified :db.type/instant))))
+    (loop for a being the hash-values of (kairos/schema:schema-attributes extra)
+          do (kairos/schema:register-attribute schema a))
+    schema))
+
+(defun schema ()
+  (add-workspace-schema (sync-schema)))
+
 (defclass register-book ()
-  ((writer :initarg :writer :reader writer)
+  ((writer :initarg :writer :initform nil :reader live-writer)
+   (snapshot :initarg :snapshot :initform nil :reader snapshot)
    (key :initarg :key :initform nil :reader encryption-key)))
+
+(defun writer (book)
+  (or (live-writer book) (error "Historical registers are read-only.")))
+
+(defun register-view (book)
+  (or (snapshot book) (tx:transactor-db (writer book))))
 
 (defclass entry ()
   ((id :initarg :id :reader id)
@@ -69,6 +97,10 @@
 
 (defclass github-item (entry)
   ((project :initarg :remote/project :reader project-id)
+   (comments :initarg :remote/comments :initform nil :reader comment-count)
+   (reviews :initarg :remote/reviews :initform nil :reader review-count)
+   (threads :initarg :remote/threads :initform nil :reader thread-count)
+   (conflict :initarg :remote/conflict :initform nil :reader merge-status)
    (repository :initarg :remote/repo :reader repository)
    (key :initarg :remote/key :reader remote-key)
    (number :initarg :remote/number :reader item-number)
@@ -85,6 +117,8 @@
 
 (defclass sync-record (entry)
   ((project :initarg :sync/project :reader project-id)
+   (release :initarg :sync/release :initform nil :reader release-tag)
+   (changes :initarg :sync/changes :initform "" :reader changes)
    (repository :initarg :remote/repo :reader repository)
    (remote :initarg :sync/remote :reader remote-name)
    (branch :initarg :project/branch :reader branch)
@@ -92,8 +126,18 @@
    (tip :initarg :sync/tip :reader remote-tip)
    (body :initarg :journal/body :reader body)))
 
+(defclass dependency (entry)
+  ((project :initarg :dependency/project :reader project-id)
+   (target :initarg :dependency/target :reader target-id)
+   (state :initarg :dependency/state :reader dependency-state)))
+
+(defclass destination (entry)
+  ((directory :initarg :backup/directory :reader destination-path)
+   (mount :initarg :backup/mount :reader mount-identity)
+   (verified :initarg :backup/verified :initform nil :reader verified-at)))
+
 (defun basis (book)
-  (tx:basis-tx-id (tx:transactor-db (writer book))))
+  (tx:basis-tx-id (register-view book)))
 
 (defun fields (id &rest pairs)
   (loop for (key value) on pairs by #'cddr collect (d:make-datom id key value)))
@@ -103,13 +147,14 @@
          (kind (getf data :entry/kind))
          (class (cdr (assoc kind '(("project" . project) ("note" . journal-entry)
                                    ("task" . task) ("issue" . issue) ("pr" . pull-request)
+                                   ("dependency" . dependency) ("destination" . destination)
                                    ("sync" . sync-record)) :test #'equal))))
     (unless class (error "No register entry ~D." id))
     (remf data :entry/kind)
     (apply #'make-instance class :id id data)))
 
 (defun entries (book kind)
-  (let ((view (tx:transactor-db (writer book))))
+  (let ((view (register-view book)))
     (loop for datom in (tx:view-lookup-value view :entry/kind kind)
           collect (read-entry view (d:datom-e datom)))))
 
@@ -138,12 +183,12 @@
     (error "Unknown task state: ~A" state))
   (tx:transact (writer book) (fields (id task) :entry/priority priority :task/state state)))
 
-(defun migrate-original (tx path key)
+(defun upgrade-book (tx path key original-p)
   (let* ((book (make-instance 'register-book :writer tx :key key))
          (file (loop for n from 1
                      for dest = (make-pathname :defaults (pathname path) :type "kdb"
-                                               :name (format nil "~A-pre-sync-~D"
-                                                             (pathname-name path) n))
+                                               :name (format nil "~A-pre-~A-~D" (pathname-name path)
+                                                             (if original-p "sync" "workspace") n))
                      unless (probe-file dest) return dest)))
     (unwind-protect
          (progn
@@ -152,10 +197,11 @@
              (error "Pre-upgrade verification failed."))
            (kairos/migration:apply-migration
             tx (kairos/migration:make-migration
-                :name :mnemosyne-sync
+                :name :mnemosyne-workspace
                 :up (lambda (candidate)
-                      (add-sync-schema (tx:transactor-schema candidate))
-                      (tx:transact candidate (fields :migration :kairos/migration "MNEMOSYNE-SYNC")))))
+                      (when original-p (add-sync-schema (tx:transactor-schema candidate)))
+                      (add-workspace-schema (tx:transactor-schema candidate))
+                      (tx:transact candidate (fields :migration :kairos/migration "MNEMOSYNE-WORKSPACE")))))
            (prog1 tx (setf tx nil)))
       (when tx (kairos/storage/wal:wal-close (tx:transactor-wal tx))))))
 
@@ -172,9 +218,10 @@
           (make-instance 'register-book :key key
                          :writer (handler-case (recover (schema))
                                    (simple-error (problem)
-                                     (let ((old (ignore-errors (recover (original-schema)))))
+                                     (let* ((sync (ignore-errors (recover (sync-schema))))
+                                            (old (or sync (ignore-errors (recover (original-schema))))))
                                        (unless old (error problem))
-                                       (migrate-original old path key)))))))))
+                                       (upgrade-book old path key (null sync))))))))))
 
 (defmacro with-book ((book path &optional key) &body body)
   `(let ((,book (open-book ,path ,key)))
@@ -211,11 +258,11 @@
       (unless (or (= expected (basis copy))
                   (and (= (1+ expected) (basis copy))
                        (tx:view-lookup-value (tx:transactor-db (writer copy))
-                                             :kairos/migration "MNEMOSYNE-SYNC")))
+                                             :kairos/migration "MNEMOSYNE-WORKSPACE")))
         (error "Restored register basis mismatch.")))
     path))
 
-(defun backup (book directory)
+(defun backup (book directory &optional (key (encryption-key book)))
   (let* ((dir (or (uiop:directory-exists-p directory)
                   (error "Choose an existing backup directory.")))
          (name (format nil "mnemosyne-~A-b~D.kdb" (timestamp (get-universal-time) t)
@@ -224,7 +271,7 @@
     ;; Reserve a new name exclusively before Kairos atomically publishes the snapshot.
     (with-open-file (out file :direction :output :if-exists :error)
       (finish-output out))
-    (kairos/backup:backup-to-file (writer book) file :encryption-key (encryption-key book))
-    (unless (= (basis book) (verify-backup file (encryption-key book)))
+    (kairos/backup:backup-to-file (writer book) file :encryption-key key)
+    (unless (= (basis book) (verify-backup file key))
       (error "Backup basis mismatch."))
     file))

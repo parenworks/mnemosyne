@@ -20,6 +20,11 @@ empty. Press =n= to add your first note and =4= to browse the journal.
 | 1 / 2 | Projects / Git attention (including branches with no upstream) |
 | 3 / 4 | Tasks / journal |
 | 5 / 6 / 7 | Issues / pull requests / sync history |
+| 8 / 9 / 0 | Today / What's changed / architectural decisions |
+| H / [ / ] / L | Jump to a historical snapshot / previous / next / return to live |
+| A | Record a decision for the selected project; Ctrl-S saves the rationale |
+| d / D / x | Add a project blocker / show dependencies / resolve a blocker |
+| M / m / b | Backup administration / remember a destination / encrypted backup there |
 | j k or arrows | Move or scroll |
 | Enter / Esc | Expand / go back or clear filter |
 | / | Search the current tab, including detail text |
@@ -47,6 +52,72 @@ an agent's name. Paste the text using the terminal's paste shortcut.
 Enter inserts a newline, Ctrl-S saves and Esc discards the draft. Use a
 terminal supporting bracketed paste. Private entries stay local. Review
 text before saving: even corrections cannot erase prior Kairos history.
+
+* Daily workflow
+
+With the UI closed, run =bin/mnemo sync sextant discourse.el= to check just
+those two projects. Open =bin/mnemo= and press =8=. Today puts open tasks,
+prioritised issues and open PRs ahead of waiting and blocked work. A linked
+task substitutes for the PR or issue. Projects with changes or unequal tips
+appear too. This is outstanding work, not a list restricted to today's dates.
+
+- For a behind branch, Enter shows the checkout path, branch and cached Git
+  state. Confirm the remote and working tree outside Mnemosyne. Do any
+  fast-forward in Git, not in the register. Press =u= on the project to
+  check it again. A matching GitHub tip does not discard local edits.
+- For an open PR, switch to =6=, filter by repository or number with =/=,
+  and press Enter. =Clash= or =Conflict= means GitHub reported conflicting
+  changes. Unknown mergeability is not approval. Press =h= for discussion,
+  =p= for priority and =t= to create a linked task. Use =s= on that task
+  to mark it Waiting, Blocked or Done. No PR or issue is closed by this.
+- Press =9= to compare the last two successful syncs for each checkout and
+  remote. The first successful sync is the baseline. Enter expands tip
+  changes on the same branch, latest release tags, new or changed items,
+  comment counts, PR reviews, inline thread counts and mergeability.
+  Counts are net changes, not an audit of every GitHub event. Full text
+  still requires =h= or =--discussions=. Failed checks do not replace the
+  comparison. Older comparisons remain on =7=.
+- Press =H= and enter a Kairos basis such as =b2= or a date such as
+  =2026-12-16= (through 23:59:59.999 UTC). The header says READ ONLY.
+  All tabs now read the same historical basis; no Git or GitHub reads,
+  writes or backups run from that view. Step by transaction with =[= and
+  =]=. Press =L= to return to the present. No checkout is rewound.
+- Press =A= on a project to record a numbered ADR with the decision and
+  rationale. Tab =0= lists your decisions, newest first.
+  These are private journal records; no files are committed automatically.
+- Press =d= on the blocked project, enter the prerequisite project name
+  or full directory, then the reason. =D= shows the links; =x= resolves
+  the selected one. Active blockers move open tasks into the Blocked
+  group on Today without overwriting their status. Cycles are rejected.
+
+* Agent summaries (optional)
+
+Any agent or script can pass a summary on standard input. No agent SDK,
+account or hook is required. Run =bin/mnemo scan= first to register the
+checkout. For plain text, use a unique project name:
+
+#+begin_src sh
+bin/mnemo capture sextant < /path/to/reviewed-summary.txt
+#+end_src
+
+For automation, configure your agent to send one JSON object with a
+top-level =summary= field. Pass the absolute checkout path separately:
+
+#+begin_src sh
+printf '%s\n' '{"summary":"Tests pass. Next: review the API."}' |
+  MNEMOSYNE_AGENT=reviewer bin/mnemo agent-hook "$HOME/SourceCode/sextant"
+#+end_src
+
+Only the summary is stored. The JSON cannot change the target project or
+source. A null summary is skipped; missing, blank or non-text summaries
+fail. Both commands use =Agent= as the source unless =MNEMOSYNE_AGENT=
+supplies a short label. Identical text from the same source in the same
+project is ignored. No hook is installed automatically. Review what your
+agent sends: summaries are not redacted and remain in local history.
+
+The TUI, hooks and command-line jobs are exclusive writers. Close the UI
+before CLI operations. When the register is busy a hook cannot write;
+use manual capture afterwards. No unencrypted staging queue is created.
 
 * What the register knows
 
@@ -117,14 +188,19 @@ Sync imports private content too; consider encryption before using it.
 
 Default database: =$XDG_DATA_HOME/mnemosyne/register.log=, falling back to
 =~/.local/share/mnemosyne/register.log=. Set =MNEMOSYNE_DB= for a separate
-register. The launcher sets a private file mode mask. Storage and backups
-are plaintext unless =MNEMOSYNE_KEY_FILE= points to a file of at least 32
-random bytes from first creation. Keep an independent copy of that key.
+register. The launcher sets a private file mode mask. Storage is plaintext
+unless =MNEMOSYNE_KEY_FILE= points to a file of at least 32 random bytes
+from first creation. Backups inherit that key unless a separate
+=MNEMOSYNE_BACKUP_KEY_FILE= is supplied. This second setting can encrypt
+archives of an existing plaintext register without changing the live log.
+Keep an independent copy of each key, separate from the archives.
 Never point the writer at a backup or copy a live log.
 
-The first persistent open of a 0.1 register verifies an automatic
-=register-pre-sync-N.kdb= backup next to the log and upgrades the schema
-with Kairos. Keep the backup. The new checkpoint and log belong together.
+The first persistent open of a 0.1 or 0.2 register verifies a pre-upgrade
+=register-pre-sync-N.kdb= or =register-pre-workspace-N.kdb= next to the
+log before migrating with Kairos. This local recovery copy uses the old
+register's own encryption mode, not the optional archive key. Keep the
+backup. The new checkpoint and log belong together.
 
 From the TUI press uppercase =B= and enter an existing directory. Check
 that removable or network storage is actually mounted. Each new archive
@@ -143,6 +219,68 @@ MNEMOSYNE_DB=/path/to/new-directory/register.log bin/mnemo
 Restore requires a new directory with an existing parent. It reopens the
 copy to check its basis and never repoints or overwrites the original.
 Opening the copy in the UI then records any current Git changes.
+If the archive was encrypted under a separate backup key, set
+=MNEMOSYNE_KEY_FILE= to that key when opening the restored copy. Select
+the key matching the archive for verify/restore; unset the backup-key
+override for a recovery archive made with the original register key.
+
+** Remember a destination
+
+Press =M= then =m=, or use these commands with a mounted filesystem path
+(not an =smb://= URI). The backup key file must already exist.
+
+#+begin_src sh
+export MNEMOSYNE_BACKUP_KEY_FILE="$HOME/.local/share/mnemosyne/archive.key"
+bin/mnemo remember example-backup /path/to/mounted/share/Mnemosyne
+bin/mnemo remember external /path/to/external/drive/Mnemosyne --local
+bin/mnemo destinations
+bin/mnemo backup-to example-backup
+#+end_src
+
+By default =remember= expects a network filesystem. For removable local
+disks, confirm the disk is mounted before using =--local=. Mnemosyne uses
+=findmnt= to remember the canonical directory, mount, source and filesystem
+type, checks them again before writing, and refuses a missing or changed
+destination. Named backups (=b= on the backup screen) require encryption.
+The last verified time changes only after an independent in-memory restore.
+No retention policy removes archives.
+
+** User timers (optional)
+
+The [[file:systemd/][systemd user units]] are examples for =~/SourceCode/mnemosyne=.
+They are not installed or enabled by running Mnemosyne. Edit the paths in
+your copies if needed. With the register initialised and a destination
+already verified, create =~/.config/mnemosyne/jobs.env= (mode 0600).
+Use absolute paths; the file contains paths and settings, *not* key material.
+
+#+begin_example
+MNEMOSYNE_PROJECTS=sextant discourse.el
+MNEMOSYNE_DESTINATION=example-backup
+MNEMOSYNE_BACKUP_KEY_FILE=/home/USER/.local/share/mnemosyne/archive.key
+#+end_example
+
+Add =MNEMOSYNE_KEY_FILE= only for an encrypted live register. Include
+=MNEMOSYNE_DB= and =MNEMOSYNE_ROOT= if using non-default locations.
+An omitted project list selects all registered projects. The sync service
+requires the correct active =gh= account in the user manager environment.
+To opt in, install only the desired service/timer pairs, without replacing
+existing units, then enable the desired timers:
+
+#+begin_src sh
+mkdir -p ~/.config/systemd/user
+cp -n systemd/mnemosyne-{sync,backup}.{service,timer} ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now mnemosyne-sync.timer
+systemctl --user enable --now mnemosyne-backup.timer
+systemctl --user list-timers 'mnemosyne-*'
+#+end_src
+
+Sync runs every four hours at :15 and backup at 19:00 local time, while
+the user manager runs. Missed runs catch up on activation. Failed backup
+attempts retry every 15 minutes (up to five starts in two hours). Check
+=journalctl --user -u mnemosyne-backup.service= for errors. Disable a job
+with =systemctl --user disable --now mnemosyne-backup.timer= or its sync
+equivalent. Stopping a timer does not interrupt an already running job.
 
 * Development
 
