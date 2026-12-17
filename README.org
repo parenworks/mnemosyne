@@ -3,6 +3,13 @@
 
 * Start here
 
+See the [[file:docs/mnemosyne-user-guide.typ][user guide]] for a keyboard reference, daily workflows, Git operations
+and recovery instructions. Build the printable guide with Typst:
+
+#+begin_src sh
+typst compile docs/mnemosyne-user-guide.typ ~/Downloads/mnemosyne-user-guide.pdf
+#+end_src
+
 On Linux, use SBCL with Quicklisp in the SBCL init file, Git and a sibling
 checkout of Kairos. The Elenchos application is not a dependency.
 
