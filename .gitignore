@@ -1,0 +1,6 @@
+*.fasl
+*.log
+*.kdb
+*.key
+*.checkpoint
+__pycache__/

@@ -1,0 +1,86 @@
+#+title: Mnemosyne
+#+subtitle: A local development register and journal for Kairos
+
+* Start here
+
+On Linux, use SBCL with Quicklisp in the SBCL init file, Git and a sibling
+checkout of Kairos. The Elenchos application is not a dependency.
+
+#+begin_src sh
+cd ~/SourceCode/mnemosyne
+bin/mnemo preview       # disposable, plain text snapshot
+bin/mnemo               # open the persistent terminal register
+#+end_src
+
+The first transaction registers Mnemosyne itself. Your journal starts
+empty. Press =n= to add your first note and =4= to browse the journal.
+
+| Key | Action |
+|-----+--------|
+| 1 / 2 | Projects / Git attention (including branches with no upstream) |
+| 3 / 4 | Tasks / journal |
+| j k or arrows | Move or scroll |
+| Enter / Esc | Expand / go back or clear filter |
+| / | Search the current tab, including detail text |
+| r | Rescan local Git without fetching or changing repositories |
+| n | Add a note to the selected project, or the project of the selected entry |
+| t | Add a task to that project, P0 critical through P4 someday |
+| p / s | Change task priority / status on tab 3 |
+| y | Copy selected journal text with wl-copy on the local Wayland host |
+| B | Save a register backup to an existing directory and verify it in memory |
+| q | Quit; accepted changes are already committed |
+
+For a conversation use =n=, a short title, then a source such as IRC or
+an agent's name. Paste the text using the terminal's paste shortcut.
+Enter inserts a newline, Ctrl-S saves and Esc discards the draft. Use a
+terminal supporting bracketed paste. Private entries stay local. Review
+text before saving: even corrections cannot erase prior Kairos history.
+
+* What the register knows
+
+Opening the UI or running =bin/mnemo scan= observes immediate Git checkouts
+under the source root and its =lisp/= and =x-lisp-implementations/= groups.
+The root defaults to the parent of this checkout; set =MNEMOSYNE_ROOT= to
+override. Hidden projects are skipped. Canonical paths identify checkouts
+and collapse symlinks. A move creates a new identity; the old entry keeps
+its journal. There is no scan of arbitrary nested worktrees or submodules.
+
+Ahead and behind compare HEAD to the *cached* tracking ref. Clean does not
+mean checked against GitHub. No fetch, push, pull or issue publication is
+performed. A refresh commits only changed observations. Task ordering
+groups Open, Waiting, Blocked and Done, then sorts by priority within each.
+Live GitHub sync, release tracking, assistant hooks and a historical
+navigation screen are future work, not part of this first local version.
+
+* Back up and recover
+
+Default database: =$XDG_DATA_HOME/mnemosyne/register.log=, falling back to
+=~/.local/share/mnemosyne/register.log=. Set =MNEMOSYNE_DB= for a separate
+register. The launcher sets a private file mode mask. Storage and backups
+are plaintext unless =MNEMOSYNE_KEY_FILE= points to a file of at least 32
+random bytes from first creation. Keep an independent copy of that key.
+Never point the writer at a backup or copy a live log.
+
+From the TUI press uppercase =B= and enter an existing directory. Check
+that removable or network storage is actually mounted. Each new archive
+contains the Kairos history, not Git sources or encryption keys. A failed
+write may leave an incomplete file. Only use a verified backup.
+
+With the UI closed:
+
+#+begin_src sh
+bin/mnemo backup /path/to/existing-directory
+bin/mnemo verify /path/to/archive.kdb
+bin/mnemo restore /path/to/archive.kdb /path/to/new-directory
+MNEMOSYNE_DB=/path/to/new-directory/register.log bin/mnemo
+#+end_src
+
+Restore requires a new directory with an existing parent. It reopens the
+copy to check its basis and never repoints or overwrites the original.
+Opening the copy in the UI then records any current Git changes.
+
+* Development
+
+=make test= runs FiveAM against disposable data. =make smoke= requires
+Python 3 and drives the actual terminal in a private temporary directory,
+including a separate encrypted restore. =NO_COLOR= disables the palette.
