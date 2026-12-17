@@ -22,7 +22,9 @@ def interact(env, commands):
     proc = subprocess.Popen([APP], env=env, stdin=slave, stdout=slave, stderr=slave)
     try:
         for keys, expected in commands:
-            if keys:
+            if isinstance(keys, int):
+                fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 25, keys, 0, 0))
+            elif keys:
                 os.write(master, keys)
             output = b""
             deadline = time.monotonic() + 12
@@ -42,7 +44,38 @@ def interact(env, commands):
         os.close(master)
 
 
-def smoke(root):
+def check_tracking(root, env):
+    """Remote-only changes must not be reported until an explicit Git fetch."""
+    checkout = root / "fixture"
+    other = root / "outside" / "other"
+    other.parent.mkdir()
+
+    def git(repo, *args):
+        return subprocess.check_output(
+            ["git", "-C", repo, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+             "-c", "commit.gpgsign=false", *args], text=True).strip()
+
+    git(checkout, "commit", "--allow-empty", "-qm", "Initial")
+    git(root, "clone", "-q", checkout, other)
+    git(checkout, "remote", "add", "origin", other)
+    git(checkout, "fetch", "-q", "origin")
+    git(checkout, "branch", "--set-upstream-to=origin/main")
+    git(other, "commit", "--allow-empty", "-qm", "Remote only")
+    initial = git(checkout, "rev-parse", "HEAD")
+    interact(env, [(b"", b"MNEMOSYNE"), (b"j", b"> fixture"), (b"\n", b"Git      Clean")])
+    assert git(checkout, "rev-parse", "origin/main") == initial
+    git(checkout, "fetch", "-q", "origin")
+    interact(env, [(b"", b"MNEMOSYNE"), (b"j", b"> fixture"), (b"\n", b"Git      Behind 1")])
+    assert git(checkout, "rev-parse", "HEAD") == initial
+    git(checkout, "commit", "--allow-empty", "-qm", "Local only")
+    (checkout / "local.txt").write_text("Pending work")
+    interact(env, [(b"", b"MNEMOSYNE"), (b"j", b"> fixture"),
+                   (b"\n", b"Edit + Diverged +1 -1")])
+    assert (checkout / "local.txt").read_text() == "Pending work"
+    print("PASS: cached refs, explicit fetch, behind, divergence and untouched local edits")
+
+
+def integration(root):
     key = root / "key"
     key.write_bytes(os.urandom(32))
     env = dict(os.environ, MNEMOSYNE_DB=str(root / "register.log"), MNEMOSYNE_ROOT=str(root),
@@ -59,6 +92,8 @@ def smoke(root):
     interact(env, [
         (b"", b"MNEMOSYNE"),
         (b"j", b"2/2"),
+        (48, b"> fixture"),
+        (192, b"SELECTED   /   Enter to expand"),
         (b"n", b"Note title"),
         (b"Review\n", b"Source:"),
         (b"IRC\n", b"Ctrl-S Save"),
@@ -85,8 +120,9 @@ def smoke(root):
     broken.write_bytes(archive.read_bytes()[:-1])
     assert subprocess.run([APP, "verify", broken], env=env, capture_output=True).returncode != 0
     print("PASS: discovery, reopen, multiline paste, tasks, terminal restore, encrypted backup and corruption rejection")
+    check_tracking(root, env)
 
 
 if __name__ == "__main__":
     with tempfile.TemporaryDirectory() as temp:
-        smoke(Path(temp))
+        integration(Path(temp))

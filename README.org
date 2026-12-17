@@ -30,6 +30,12 @@ empty. Press =n= to add your first note and =4= to browse the journal.
 | B | Save a register backup to an existing directory and verify it in memory |
 | q | Quit; accepted changes are already committed |
 
+Tables spread across the available width. Projects and branches can borrow
+unused room from one another. On narrow terminals the table drops HEAD,
+owner and then branch rather than displaying partial columns. The footer
+keeps the end of the selected path visible. Enter shows the complete path,
+branch and commit, including any text abbreviated with =...= in the list.
+
 For a conversation use =n=, a short title, then a source such as IRC or
 an agent's name. Paste the text using the terminal's paste shortcut.
 Enter inserts a newline, Ctrl-S saves and Esc discards the draft. Use a
@@ -81,6 +87,7 @@ Opening the copy in the UI then records any current Git changes.
 
 * Development
 
-=make test= runs FiveAM against disposable data. =make smoke= requires
-Python 3 and drives the actual terminal in a private temporary directory,
-including a separate encrypted restore. =NO_COLOR= disables the palette.
+=make test= runs both suites. =make unit= runs the FiveAM domain and layout
+tests. =make integration= (also available as =make smoke=) uses Python 3 to
+drive the real application in a private temporary directory, including a
+separate encrypted restore. =NO_COLOR= disables the palette.

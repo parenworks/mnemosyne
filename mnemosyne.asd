@@ -15,7 +15,9 @@
 
 (asdf:defsystem "mnemosyne/tests"
   :depends-on ("mnemosyne" "fiveam")
-  :components ((:file "tests/register"))
+  :serial t
+  :components ((:file "tests/register")
+               (:file "tests/layout"))
   :perform (test-op (op system)
              (unless (uiop:symbol-call :fiveam :run! :mnemosyne)
                (error "Mnemosyne tests failed."))))

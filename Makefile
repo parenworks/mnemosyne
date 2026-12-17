@@ -1,9 +1,11 @@
-.PHONY: run preview test smoke
+.PHONY: run preview test unit integration smoke
 run:
 	@bin/mnemo
 preview:
 	@bin/mnemo preview
-test:
+test: unit integration
+unit:
 	@bin/mnemo test
-smoke:
+integration:
 	@python3 tests/terminal.py
+smoke: integration
