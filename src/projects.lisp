@@ -31,18 +31,29 @@
     (declare (ignore errors))
     (when (zerop code) (string-right-trim '(#\Return #\Newline) text))))
 
-(defun github-owner (url)
-  ;; Never persist the URL: an HTTPS remote may contain embedded credentials.
+(defun github-repository (url)
+  "Return owner and repository for GitHub HTTPS, SSH and local SSH aliases."
   (when url
-    (let* ((slash (position #\/ url :from-end t))
-           (start (and slash (position-if (lambda (c) (find c ":/")) url
-                                          :end slash :from-end t))))
-      (when (and start (or (search "github.com/" url) (search "github.com:" url)
-                           (search "github-" url)))
-        (let ((owner (subseq url (1+ start) slash)))
-          (when (and (plusp (length owner))
-                     (every (lambda (c) (or (alphanumericp c) (char= c #\-))) owner))
-            owner))))))
+    (let* ((scheme (search "://" url))
+           (start (if scheme (+ scheme 3) 0))
+           (sep (position (if scheme #\/ #\:) url :start start))
+           (at (position #\@ url :start start :end sep :from-end t))
+           (host (subseq url (if at (1+ at) start) sep))
+           (slash (and sep (position #\/ url :start (1+ sep)))))
+      (when (and slash
+                 (or (string-equal host "github.com")
+                     (and (not scheme) (uiop:string-prefix-p "github-" host)
+                          (every (lambda (c) (or (alphanumericp c) (char= c #\-))) host))))
+        (let ((owner (subseq url (1+ sep) slash))
+              (repo (subseq url (1+ slash) (when (uiop:string-suffix-p url ".git")
+                                             (- (length url) 4)))))
+          (when (and (plusp (length owner)) (plusp (length repo))
+                     (every (lambda (c) (or (alphanumericp c) (char= c #\-))) owner)
+                     (every (lambda (c) (or (alphanumericp c) (find c "._-"))) repo))
+            (values owner repo)))))))
+
+(defun github-owner (url)
+  (nth-value 0 (github-repository url)))
 
 (defun status-field (lines name)
   (let ((line (find-if (lambda (line) (uiop:string-prefix-p name line)) lines)))

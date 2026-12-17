@@ -5,6 +5,7 @@
    (tab :initform 1 :accessor tab)
    (query :initform "" :accessor query)
    (cursor :initform 0 :accessor cursor)
+   (github :initform nil :accessor github-lines)
    (offset :initform nil :accessor detail-offset)
    (notice :initform "" :accessor notice)))
 
@@ -252,9 +253,11 @@
                   (fmt "Filter: ~A    ~D matches" (query ui) (length items))))
         (line :quiet rule)
         (if detail
-            (let ((lines (wrap (detail-lines current ui) width)))
+            (let ((lines (wrap (or (github-lines ui) (detail-lines current ui)) width)))
               (setf (detail-offset ui) (max 0 (min detail (- (length lines) room))))
-              (line :gold "DETAILS   /   j k scroll   Esc back")
+              (line :gold (if (github-lines ui)
+                              "GITHUB   /   origin   /   j k scroll   Esc back"
+                              "DETAILS   /   j k scroll   Esc back"))
               (dotimes (i room)
                 (line (if (zerop i) :mint :strong) (or (nth (+ i (detail-offset ui)) lines) ""))))
             (display-table ui items current width room out))
@@ -266,8 +269,10 @@
                                           (path-summary (location current) (- width (length prefix))))))
                           (current (fmt "~D/~D   ~A" (1+ (cursor ui)) (length items) (title current)))
                           (t "Choose a project on tab 1 to get started.")))
-        (line :mint (case (tab ui)
-                      (3 "p Priority   s Status   t Task   n Note   B Backup")
-                      (4 "y Copy text   n Note   t Task   B Backup")
-                      (t "n Note   t Task   r Refresh Git   B Backup")))
+        (line :mint (if (github-lines ui)
+                        "a Save to local journal   g Check again   Esc Back"
+                        (case (tab ui)
+                          (3 "p Priority   s Status   t Task   n Note   B Backup")
+                          (4 "y Copy text   n Note   t Task   B Backup")
+                          (t "g GitHub   n Note   t Task   r Refresh Git   B Backup"))))
         (write-string (paint :quiet (fit "j/k Move   Enter Details   / Filter   Esc Back   q Quit" width)) out)))))

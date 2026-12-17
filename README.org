@@ -23,6 +23,8 @@ empty. Press =n= to add your first note and =4= to browse the journal.
 | Enter / Esc | Expand / go back or clear filter |
 | / | Search the current tab, including detail text |
 | r | Rescan local Git without fetching or changing repositories |
+| g | Check the selected project's origin on GitHub (requires authenticated gh) |
+| a | From that preview only, save a private copy to the journal |
 | n | Add a note to the selected project, or the project of the selected entry |
 | t | Add a task to that project, P0 critical through P4 someday |
 | p / s | Change task priority / status on tab 3 |
@@ -55,8 +57,17 @@ Ahead and behind compare HEAD to the *cached* tracking ref. Clean does not
 mean checked against GitHub. No fetch, push, pull or issue publication is
 performed. A refresh commits only changed observations. Task ordering
 groups Open, Waiting, Blocked and Done, then sorts by priority within each.
-Live GitHub sync, release tracking, assistant hooks and a historical
-navigation screen are future work, not part of this first local version.
+
+The optional =g= check uses the active GitHub CLI login and the checkout's
+=origin=, not a fork's upstream. It compares the current local commit with
+the same-named GitHub branch, not with an unrelated default branch. Different
+tips alone do not tell you whether to pull. The preview shows the latest
+published release, open issue and PR totals, up to eight recently updated
+items of each kind, conversation comment counts and PR review decisions.
+Esc discards it. Saving with =a= records a dated local note, not a public
+comment. Startup, scans and tests never perform GitHub synchronisation.
+Full comment import, background sync, assistant hooks and a historical
+navigation screen remain future work.
 
 * Back up and recover
 

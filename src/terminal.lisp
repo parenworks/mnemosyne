@@ -85,11 +85,14 @@
         (error "Use a priority from 0 to 4."))))
 
 (defun go-to-tab (ui index)
-  (setf (tab ui) index (cursor ui) 0 (detail-offset ui) nil (query ui) ""))
+  (setf (tab ui) index (cursor ui) 0 (detail-offset ui) nil (github-lines ui) nil (query ui) ""))
 
 (defun perform (ui key root)
   (let* ((book (book ui))
          (item (nth (cursor ui) (rows ui))))
+    (when (and (github-lines ui) (not (member key '(:up :down #\j #\k #\a #\g #\q))))
+      (setf (github-lines ui) nil (detail-offset ui) nil)
+      (when (member key '(:enter :escape)) (return-from perform "")))
     (case key
       (#\q (throw 'quit nil))
       ((#\1 #\2 #\3 #\4) (go-to-tab ui (digit-char-p key)))
@@ -102,6 +105,15 @@
       (#\/ (setf (query ui) (ask "Search this tab") (cursor ui) 0 (detail-offset ui) nil))
       (#\r (draw "Reading local Git observations...")
            (return-from perform (fmt "Checked ~D local repositories" (refresh book root))))
+      (#\g (when (typep item 'project)
+             (setf (github-lines ui) nil (detail-offset ui) nil)
+             (draw "Reading GitHub origin with gh...")
+             (setf (github-lines ui) (check-github item) (detail-offset ui) 0)))
+      (#\a (when (github-lines ui)
+             (add-entry book item (first (github-lines ui)) (fmt "~{~A~^~%~}" (github-lines ui))
+                        :source "GitHub")
+             (go-to-tab ui 4)
+             (return-from perform "Saved GitHub summary locally")))
       (#\B (let ((dir (ask (if (encryption-key book)
                                "Encrypted backup: existing directory"
                                "Plaintext backup: existing directory"))))
