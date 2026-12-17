@@ -8,6 +8,7 @@
                 :components ((:file "package")
                              (:file "register")
                              (:file "projects")
+                             (:file "git-actions")
                              (:file "github")
                              (:file "sync")
                              (:file "workspace")

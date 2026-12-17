@@ -7,6 +7,8 @@
    (query :initform "" :accessor query)
    (cursor :initform 0 :accessor cursor)
    (github :initform nil :accessor github-lines)
+   (diff :initform nil :accessor diff-lines)
+   (fetched :initform nil :accessor fetched-plan)
    (offset :initform nil :accessor detail-offset)
    (notice :initform "" :accessor notice)))
 
@@ -390,11 +392,12 @@
                   (fmt "Filter: ~A    ~D matches" (query ui) (length items))))
         (line :quiet rule)
         (if detail
-            (let ((lines (wrap (or (github-lines ui) (detail-lines current ui)) width)))
+            (let ((lines (wrap (or (diff-lines ui) (github-lines ui) (detail-lines current ui)) width)))
               (setf (detail-offset ui) (max 0 (min detail (- (length lines) room))))
-              (line :gold (if (github-lines ui)
-                              "GITHUB   /   origin   /   j k scroll   Esc back"
-                              "DETAILS   /   j k scroll   Esc back"))
+              (line :gold (cond ((diff-lines ui) (if (fetched-plan ui) "GIT / FETCHED   j k scroll   Esc back"
+                                                       "GIT / CACHED   j k scroll   Esc back"))
+                                ((github-lines ui) "GITHUB   /   origin   /   j k scroll   Esc back")
+                                (t "DETAILS   /   j k scroll   Esc back")))
               (dotimes (i room)
                 (line (if (zerop i) :mint :strong) (or (nth (+ i (detail-offset ui)) lines) ""))))
             (display-table ui items current width room out))
@@ -410,6 +413,8 @@
                           ((member (tab ui) '(5 6 7)) "Use u on a project or G for all repositories.")
                           (t "Choose a project on tab 1 to get started.")))
         (line :mint (cond ((present ui) "[ Earlier   ] Later   H Jump   L Live")
+                          ((diff-lines ui) (if (fetched-plan ui) "U Confirm fast-forward   Esc Close"
+                                               "F Fetch upstream   Esc Close"))
                           ((github-lines ui) "a Save to local journal   g Check again   Esc Back")
                           (t (case (tab ui)
                           (0 "A New decision   1 Choose project")
@@ -421,5 +426,5 @@
                           (4 "y Copy text   n Note   t Task   B Backup")
                           ((5 6) "h Discussion   p Priority   t Follow-up   G Sync all")
                           (7 "G Sync all   Enter View check")
-                          (t "u Sync   G Sync all   g Preview   n Note   t Task   A ADR   d Blocker   r Git   B Backup")))))
+                          (t "F Fetch   v Diff   u Sync   G Sync all   g Preview   n Note   t Task   A ADR   d Blocker   r Git   B Backup")))))
         (write-string (paint :quiet (fit "j/k Move  Enter Details  / Filter  Esc Back  q Quit  H History  D Links  M Backups" width)) out)))))

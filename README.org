@@ -29,6 +29,9 @@ empty. Press =n= to add your first note and =4= to browse the journal.
 | Enter / Esc | Expand / go back or clear filter |
 | / | Search the current tab, including detail text |
 | r | Rescan local Git without fetching or changing repositories |
+| v | Compare local HEAD, cached upstream and tracked working tree changes |
+| F | Confirm fetching the selected project's tracking branch and inspect its diff |
+| U | From a fetched preview only, confirm a fast-forward by typing =ff= |
 | g | Check the selected project's origin on GitHub (requires authenticated gh) |
 | a | From that preview only, save a private copy to the journal |
 | u / G | Sync selected project / confirm bulk sync of registered projects |
@@ -62,8 +65,7 @@ task substitutes for the PR or issue. Projects with changes or unequal tips
 appear too. This is outstanding work, not a list restricted to today's dates.
 
 - For a behind branch, Enter shows the checkout path, branch and cached Git
-  state. Confirm the remote and working tree outside Mnemosyne. Do any
-  fast-forward in Git, not in the register. Press =u= on the project to
+  state. Use =F= and review the diff before =U=. Press =u= on the project to
   check it again. A matching GitHub tip does not discard local edits.
 - For an open PR, switch to =6=, filter by repository or number with =/=,
   and press Enter. =Clash= or =Conflict= means GitHub reported conflicting
@@ -131,8 +133,8 @@ its journal. There is no scan of arbitrary nested worktrees or submodules.
 Unstarred Git states compare HEAD to the *cached* tracking ref. Clean does
 not mean checked against GitHub. A star indicates a saved origin comparison
 for the same checkout, repository, branch and commit; it is not a live feed.
-Enter shows the timestamp and cached status. No fetch, push, pull or issue
-publication is performed. A local refresh commits only changed observations. Task ordering
+Enter shows the timestamp and cached status. Scans and GitHub sync never
+fetch, push, pull or publish issues. A local refresh commits only changed observations. Task ordering
 groups Open, Waiting, Blocked and Done, then sorts by priority within each.
 
 The optional =g= check uses the active GitHub CLI login and the checkout's
@@ -143,6 +145,28 @@ published release, open issue and PR totals, up to eight recently updated
 items of each kind, conversation comment counts and PR review decisions.
 Esc discards it. Saving with =a= records a dated local note, not a public
 comment. Startup, scans and tests never perform GitHub synchronisation.
+
+** Updating one checkout
+
+These controls use the current Git branch's configured tracking branch,
+which may differ from the GitHub origin comparison. Use only on trusted
+checkouts with the expected remote, Git configuration and hooks.
+
+1. On a project row press =v= to inspect cached tips and local changes
+   without contacting a remote. =F= asks before fetching just the tracking
+   branch (no tags, pruning, submodule fetches or FETCH_HEAD update).
+2. Review the two commit IDs, latest 20 upstream commits, tip-to-tip
+   diffstat and patch. Local tracked edits appear separately. Each diff
+   is capped at 65,536 characters; use Git for larger patches. Scroll with
+   =j/k=. The preview is not saved to the journal.
+3. Only a freshly fetched preview accepts uppercase =U=. Type =ff= and
+   press Enter to update to the displayed commit. Enter alone or Esc
+   cancels. Mnemosyne rechecks the branch, both tips, working tree and
+   ongoing Git operations. A changed preview, local edits, untracked files
+   or divergent history block the update. Git runs =merge --ff-only= with
+   autostash and ignored-file overwrites disabled. No push or rebase runs.
+4. Run the project's tests. Use lowercase =u= to refresh GitHub separately.
+   A failed or interrupted fetch may leave newer tracking refs; check =v=.
 
 * GitHub synchronisation
 
@@ -193,6 +217,11 @@ unless =MNEMOSYNE_KEY_FILE= points to a file of at least 32 random bytes
 from first creation. Backups inherit that key unless a separate
 =MNEMOSYNE_BACKUP_KEY_FILE= is supplied. This second setting can encrypt
 archives of an existing plaintext register without changing the live log.
+For the default register, if neither key is configured, the launcher uses
+=archive.key= in the Mnemosyne data directory when present. Set
+=MNEMOSYNE_BACKUP_KEY_FILE= explicitly to an empty string to disable
+this fallback when verifying a plaintext pre-upgrade archive. The launcher
+does not generate keys or infer them for a custom =MNEMOSYNE_DB=.
 Keep an independent copy of each key, separate from the archives.
 Never point the writer at a backup or copy a live log.
 

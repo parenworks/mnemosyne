@@ -23,7 +23,9 @@ def interact(env, commands):
     proc = subprocess.Popen([APP], env=env, stdin=slave, stdout=slave, stderr=slave)
     try:
         for keys, expected in commands:
-            if isinstance(keys, int):
+            if callable(keys):
+                keys()
+            elif isinstance(keys, int):
                 fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", 25, keys, 0, 0))
             elif keys:
                 os.write(master, keys)
@@ -61,19 +63,46 @@ def check_tracking(root, env):
     git(checkout, "remote", "add", "origin", other)
     git(checkout, "fetch", "-q", "origin")
     git(checkout, "branch", "--set-upstream-to=origin/main")
-    git(other, "commit", "--allow-empty", "-qm", "Remote only")
+    (other / "patch.txt").write_text("Incoming text\n")
+    git(other, "add", "patch.txt")
+    git(other, "commit", "-qm", "Remote only")
     initial = git(checkout, "rev-parse", "HEAD")
-    interact(env, [(b"", b"MNEMOSYNE"), (b"j", b"> fixture"), (b"\n", b"Git      Clean")])
+    select_fixture = [(b"", b"MNEMOSYNE"), (b"j", b"> fixture")]
+    interact(env, select_fixture + [(b"\n", b"Git      Clean"), (b"v", b"Already up to date"),
+                                    (b"U", b"Press F"), (b"F", b"Fetch origin/main for fixture?"),
+                                    (b"\n", b"Cancelled")])
     assert git(checkout, "rev-parse", "origin/main") == initial
-    git(checkout, "fetch", "-q", "origin")
-    interact(env, [(b"", b"MNEMOSYNE"), (b"j", b"> fixture"), (b"\n", b"Git      Behind 1")])
+    fetch = select_fixture + [(b"F", b"Fetch origin/main for fixture?"), (b"y\n", b"Fast-forward available"),
+                              (b"jjjjj", b"+Incoming text")]
+    interact(env, fetch + [(b"U", b"Type ff"), (b"\n", b"Cancelled")])
+    assert git(checkout, "rev-parse", "origin/main") == git(other, "rev-parse", "HEAD")
     assert git(checkout, "rev-parse", "HEAD") == initial
+    interact(env, fetch + [(b"U", b"Type ff"),
+                           (lambda: (checkout / "new.txt").write_text("pending"), b""),
+                           (b"ff\n", b"Update blocked")])
+    assert (checkout / "new.txt").read_text() == "pending"
+    (checkout / "new.txt").unlink()
+
+    def move_upstream():
+        git(other, "commit", "--allow-empty", "-qm", "Another commit")
+        git(checkout, "fetch", "-q", "origin")
+
+    interact(env, fetch + [(b"U", b"Type ff"), (move_upstream, b""),
+                           (b"ff\n", b"changed since preview")])
+    assert git(checkout, "rev-parse", "HEAD") == initial
+    interact(env, fetch + [(b"U", b"Type ff"), (b"ff\n", b"Fast-forwarded to")])
+    assert git(checkout, "rev-parse", "HEAD") == git(other, "rev-parse", "HEAD")
+    assert (checkout / "patch.txt").read_text() == "Incoming text\n"
+    git(other, "commit", "--allow-empty", "-qm", "Another remote change")
     git(checkout, "commit", "--allow-empty", "-qm", "Local only")
+    interact(env, select_fixture + [(b"F", b"Fetch origin/main for fixture?"), (b"y\n", b"Not a fast-forward"),
+                                    (b"U", b"Not a fast-forward")])
+    assert git(checkout, "log", "-1", "--format=%s") == "Local only"
     (checkout / "local.txt").write_text("Pending work")
     interact(env, [(b"", b"MNEMOSYNE"), (b"j", b"> fixture"),
                    (b"\n", b"Edit + Diverged +1 -1")])
     assert (checkout / "local.txt").read_text() == "Pending work"
-    print("PASS: cached refs, explicit fetch, behind, divergence and untouched local edits")
+    print("PASS: cached diff, fetch, cancellation, stale refs, local edits, fast-forward and divergence")
 
 
 def check_github(root, env):

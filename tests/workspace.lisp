@@ -17,7 +17,7 @@
         (fiveam:is (search "Next action" (render ui 120 20 :colour nil)))
         (fiveam:is (search "READ ONLY" (render ui 36 20 :colour nil)))
         (fiveam:signals error (add-decision (book ui) project "x" "y"))
-        (dolist (action '(#\n #\s #\r #\A #\G #\B #\h #\x #\m))
+        (dolist (action '(#\n #\s #\r #\A #\G #\B #\h #\x #\m #\F #\v #\U))
           (fiveam:is (search "Read only" (perform ui action nil))))
         (fiveam:is (= (1+ before) (basis book)))
         (change-basis ui 1)

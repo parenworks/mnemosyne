@@ -4,4 +4,11 @@ umask 077
 root=$(dirname "$(dirname "$(readlink -f "$0")")")
 export GIT_OPTIONAL_LOCKS=0 GIT_NO_LAZY_FETCH=1 GIT_TERMINAL_PROMPT=0
 unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR
+# Use the same archive key as the timer for the default plaintext register.
+# An explicit (even empty) override or a separate database takes precedence.
+archive="${XDG_DATA_HOME:-$HOME/.local/share}/mnemosyne/archive.key"
+if [ -z "${MNEMOSYNE_DB+x}${MNEMOSYNE_KEY_FILE+x}${MNEMOSYNE_BACKUP_KEY_FILE+x}" ] && [ -f "$archive" ]; then
+    export MNEMOSYNE_BACKUP_KEY_FILE="$archive"
+fi
+if [ -z "${MNEMOSYNE_BACKUP_KEY_FILE:-}" ]; then unset MNEMOSYNE_BACKUP_KEY_FILE; fi
 exec sbcl --noinform --non-interactive --load "$root/bin/start.lisp" --end-toplevel-options "$@"
