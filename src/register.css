@@ -140,6 +140,15 @@ h2 { font-size: 1.27rem; letter-spacing: -.025em; }
   font: 1.05rem/1.65 var(--body); color: #d4dde0; max-width: 88ch; }
 .notice, .empty { padding: 18px 22px; color: var(--muted); font-size: .89rem; }
 .notice { background: #302b25; color: var(--ink); margin-top: 18px; border-left: 3px solid var(--gold); }
+main:only-child { grid-column: 1 / -1; }
+.editor { max-width: 48rem; margin: 30px auto; }
+.editor label { display: block; margin: 14px 0; flex: 1; color: var(--muted); }
+.editor input, .editor textarea, .editor select { display: block; margin-top: 6px; width: 100%;
+  background: #101419; border: 1px solid #485561; padding: 10px; border-radius: 6px;
+  color: var(--ink); font: 1rem/1.5 var(--body); }
+.editor textarea { resize: vertical; }
+.editor .save { margin: 16px 0; background: var(--sea); color: #112522; padding: 0 24px; }
+.editor .save:hover:enabled { background: #b6efdd; }
 @media (max-width: 1160px) {
   #register { grid-template-columns: 202px minmax(0, 1fr); }
   aside { padding: 0 10px; }

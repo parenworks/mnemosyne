@@ -4,7 +4,8 @@
 (defstruct web-index book sections by-id syncs)
 
 (defun sync-key (entry)
-  (cons (project-id entry) (string-downcase (repository entry))))
+  (cons (if (typep entry 'project) (id entry) (project-id entry))
+        (string-downcase (repository entry))))
 
 (defun web-syncs (book)
   ;; A snapshot may be newer than its GitHub data. Keep the latest attempt
@@ -41,7 +42,9 @@
     (index-snapshot (make-instance 'register-book :snapshot (tx:make-basis-view base)))))
 
 (defstruct web-view latest index (section "overview") (query "") (offset 0) selected notice
-  editable activity (minute (floor (get-universal-time) 60)))
+  editable activity (minute (floor (get-universal-time) 60)) editor (form-id 0))
+
+(defstruct web-editor project original task-p)
 
 (defun live-view-p (view)
   (eq (web-view-index view) (web-view-latest view)))
@@ -77,6 +80,63 @@
   (when (and (stringp arg) (<= 1 (length arg) 20) (every #'digit-char-p arg))
     (parse-integer arg)))
 
+(defun web-field (params key)
+  (cdr (assoc key params :test #'equal)))
+
+(defun editable-values (item)
+  (list (project-id item) (title item) (body item) (source item)
+        (when (typep item 'task) (priority item))
+        (when (typep item 'task) (task-state item))))
+
+(defun save-web-entry (view params)
+  (let* ((editor (web-view-editor view))
+         (project (web-editor-project editor))
+         (old (web-editor-original editor))
+         (task-p (web-editor-task-p editor))
+         (title (web-field params "title"))
+         (text (web-field params "body"))
+         (priority (when task-p (web-number (web-field params "priority"))))
+         (state (when task-p (web-field params "state")))
+         (committed nil))
+    (unless (and (stringp title) (<= 1 (length (string-trim '(#\Space #\Tab) title)))
+                 (<= (length title) 240) (stringp text) (<= (length text) 200000)
+                 (if task-p
+                     (and (typep priority '(integer 0 4))
+                          (member state '("Open" "Waiting" "Blocked" "Done") :test #'equal))
+                     (plusp (length text))))
+      (return-from save-web-entry "Check the title, note text or task fields."))
+    (handler-case
+        (let* ((tx (kairos/checkpoint:make-transactor-with-checkpoint
+                    (truename (data-file)) :schema (schema) :encryption-key (database-key)))
+               (book (make-instance 'register-book :writer tx)))
+          (unwind-protect
+               (progn
+                 ;; Compare only the edited record, not the entire database:
+                 ;; an unrelated sync must not invalidate a journal draft.
+                 (unless (and (equal (location project) (location (read-entry (register-view book) (id project))))
+                              (or (null old)
+                                  (equal (editable-values old)
+                                         (editable-values (read-entry (register-view book) (id old))))))
+                   (return-from save-web-entry
+                     "Changed elsewhere. Copy your draft, cancel and reopen the current record."))
+                 (multiple-value-bind (snapshot ids)
+                     (if old
+                         (tx:transact tx (append (fields (id old) :entry/title title :journal/body text)
+                                                (when task-p
+                                                  (fields (id old) :task/state state :entry/priority priority))))
+                         (add-entry book project title text :priority priority :state state))
+                   (setf committed t (web-view-editor view) nil)
+                   (let* ((index (index-snapshot (make-instance 'register-book :snapshot snapshot)))
+                          (key (if old (id old) (cdr (assoc :entry ids)))))
+                     (setf (web-view-index view) index (web-view-latest view) index
+                           (web-view-selected view) (gethash key (web-index-by-id index)))
+                     (format nil "Saved at b~D." (basis book)))))
+            (kairos/storage/wal:wal-close (tx:transactor-wal tx))))
+      (kairos/storage/wal:writer-busy () "Register busy. Close the TUI or wait for sync, then save again.")
+      (error ()
+        (if committed "Saved. Reload the register to see the change. Do not resubmit."
+            "Save could not be confirmed. Copy your draft and check the register before retrying.")))))
+
 (defun web-transition (old params reload &optional schedule)
   (let* ((view (copy-web-view old))
          (index (web-view-index old))
@@ -94,6 +154,20 @@
                      (web-view-selected view)
                      (when selected (gethash (id selected) (web-index-by-id new)))))))
       (cond
+        ((web-view-editor old)
+         (cond ((equal op "cancel") (setf (web-view-editor view) nil))
+               ((and (writable-view-p old) (equal op "save")
+                     (eql (web-number arg) (web-view-form-id old)))
+                (setf (web-view-notice view) (save-web-entry view params)))))
+        ((and (writable-view-p old) (member op '("note" "task" "edit") :test #'equal))
+         (let* ((selected (web-view-selected old))
+                (edit (equal op "edit")))
+           (when (if edit (typep selected 'journal-entry) (typep selected 'project))
+             (incf (web-view-form-id view))
+             (setf (web-view-editor view)
+                   (make-web-editor :project (web-project index selected)
+                                    :original (when edit selected)
+                                    :task-p (if edit (typep selected 'task) (equal op "task")))))))
         ((and (equal op "section")
               (or (equal arg "overview") (assoc arg (web-index-sections index) :test #'equal)))
          (reset-list)

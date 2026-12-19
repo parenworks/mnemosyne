@@ -107,6 +107,15 @@ For example, to bring Fluxion up to date, close the TUI, run
 =bin/mnemo sync Fluxion= and watch the live page update after the writer
 exits. The existing TUI retains its exclusive lock until exit.
 
+** Journal and task editing
+
+Start with =bin/mnemo web --edit= on a trusted single-user host only.
+Open a project to create a note or task. Open a note or task and choose
+Edit to revise it. Save writes one Kairos transaction and retains older
+versions. Historical views never offer writes. If the record has changed
+elsewhere, copy your draft, cancel and reopen it; changes are not merged
+automatically. Drafts are browser-local, not saved across a page reload.
+
 ** Local jobs
 
 On a trusted single-user host, =bin/mnemo web --edit= enables local writes

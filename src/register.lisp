@@ -158,23 +158,26 @@
     (loop for datom in (tx:view-lookup-value view :entry/kind kind)
           collect (read-entry view (d:datom-e datom)))))
 
-(defun journal-fields (project title body source &optional priority)
+(defun journal-fields (project title body source &optional priority state)
   (when (or (zerop (length (string-trim '(#\Space #\Tab) title)))
             (and (not priority) (zerop (length body))))
     (error "A title and note text are required."))
   (when priority (check-type priority (integer 0 4)))
+  (when state
+    (unless (and priority (member state '("Open" "Waiting" "Blocked" "Done") :test #'equal))
+      (error "Unknown task state.")))
   (append (fields :entry :entry/kind (if priority "task" "note")
                   :entry/created (get-universal-time) :entry/title title
                   :journal/project project :journal/body body :journal/source source)
           (when priority
-            (fields :entry :entry/priority priority :task/state "Open"))))
+            (fields :entry :entry/priority priority :task/state (or state "Open")))))
 
-(defun add-entry (book project title body &key (source "Manual") priority item)
+(defun add-entry (book project title body &key (source "Manual") priority item state)
   (when item
     (unless (and priority (= (project-id item) (id project)))
       (error "A follow-up needs its parent project and a priority.")))
   (tx:transact (writer book)
-               (append (journal-fields (id project) title body source priority)
+               (append (journal-fields (id project) title body source priority state)
                        (when item (fields :entry :task/item (id item))))))
 
 (defun change-task (book task &key (priority (priority task)) (state (task-state task)))

@@ -215,6 +215,14 @@
     (spinneret:with-html-string
       (:div :class "page-title"
        (:button :class "plain" :data-on-click "/browse" :data-param-op "back" (:raw (web-icon :left)) "Back")
+       (when (writable-view-p view)
+         (:div :class "controls"
+          (typecase item
+            (project
+             (:button :class "plain" :data-on-click "/browse" :data-param-op "note" "New note")
+             (:button :class "plain" :data-on-click "/browse" :data-param-op "task" "New task"))
+            (journal-entry
+             (:button :class "plain" :data-on-click "/browse" :data-param-op "edit" "Edit")))))
        (unless (eq project item)
          (:button :class "link" :data-on-click "/browse" :data-param-op "open" :data-param-arg (id project)
           (title project) (:raw (web-icon :arrow)))))
@@ -254,19 +262,51 @@
                (:div :class "panel-title" (:h2 (second (assoc key *web-sections* :test #'equal))))
                (:raw (web-list index items))))))))))
 
+(defun web-editor-html (view)
+  (let* ((editor (web-view-editor view)) (item (web-editor-original editor))
+         (task-p (web-editor-task-p editor))
+         (form-id (web-view-form-id view)))
+    (spinneret:with-html-string
+      (:form :class "panel detail editor" :data-on-submit "/browse" :data-param-op "save"
+             :data-param-arg form-id
+       (:div :class "eyebrow" (title (web-editor-project editor)))
+       (:h1 (format nil "~A ~A" (if item "Edit" "New") (if task-p "task" "note")))
+       (:label "Title"
+        (:input :name "title" :type "text" :required t :maxlength 240
+                :data-fluxion-draft (format nil "title-~D" form-id) :value (if item (title item) "")))
+       (when task-p
+         (:div :class "controls"
+          (:label "Priority"
+           (:select :name "priority"
+            (loop for n from 0 to 4 do
+              (:option :value n :selected (= n (if item (priority item) 2)) (format nil "P~D" n)))))
+          (:label "Status"
+           (:select :name "state"
+            (dolist (s '("Open" "Waiting" "Blocked" "Done"))
+              (:option :value s :selected (equal s (if item (task-state item) "Open")) s))))))
+       (:label (if task-p "Details" "Journal text")
+        (:textarea :name "body" :rows 10 :required (not task-p) :maxlength 200000
+                   :data-fluxion-draft (format nil "body-~D" form-id) (if item (body item) "")))
+       (:small "Previous versions remain in Kairos history.")
+       (:div :class "controls"
+        (:button :class "plain save" :type "submit" "Save")
+        (:button :class "plain" :type "button" :data-on-click "/browse" :data-param-op "cancel"
+                 :data-confirm "Discard unsaved changes?" "Cancel"))))))
+
 (defmethod fx:render ((register web-register))
   (let* ((view (fx:cell-value (web-state register)))
          (*web-live* (live-view-p view)))
     (spinneret:with-html-string
       (:div :id "register"
-       (:raw (web-sidebar view))
+       (unless (web-view-editor view) (:raw (web-sidebar view)))
        (:main
-        (:raw (web-toolbar view))
+        (unless (web-view-editor view) (:raw (web-toolbar view)))
         (:div :class "content"
          (when (and (live-view-p view) (web-view-activity view))
            (:div :class "activity" :role "status" (web-view-activity view)))
          (when (web-view-notice view) (:p :class "notice" :role "status" (web-view-notice view)))
-         (:raw (cond ((web-view-selected view) (web-detail view))
+         (:raw (cond ((web-view-editor view) (web-editor-html view))
+                     ((web-view-selected view) (web-detail view))
                      ((equal (web-view-section view) "overview") (web-overview view))
                      (t (web-directory view))))))))))
 
