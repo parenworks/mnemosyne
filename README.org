@@ -63,6 +63,42 @@ Enter inserts a newline, Ctrl-S saves and Esc discards the draft. Use a
 terminal supporting bracketed paste. Private entries stay local. Review
 text before saving: even corrections cannot erase prior Kairos history.
 
+* Local web register
+
+The optional =mnemosyne/web= system uses Fluxion's Hunchentoot adapter
+and Parenscript client. It needs the version with =collection-page= and
+=:session-cookie-name=. The terminal and automation commands do not load it.
+
+#+begin_src sh
+cd ~/SourceCode/mnemosyne
+bin/mnemo web
+#+end_src
+
+Open [[http://127.0.0.1:5223/][the register]] in a local browser. Stop with Ctrl-C. The launcher
+looks in the sibling =_build/fluxion-integration/= worktree before =Fluxion/=.
+Set =FLUXION_ROOT= to override the choice and =MNEMOSYNE_PORT= to change
+the port. Use the same =MNEMOSYNE_DB= and =MNEMOSYNE_KEY_FILE= settings
+as the terminal. There is no login: anyone on this machine who can reach
+the port can see private journal text. Do not forward or proxy this port.
+
+- The overview combines Today, journal entries, changes and decisions.
+  Open a section to search it and page through results. Search includes
+  project names and journal bodies. Select a row for details.
+- The arrows step by Kairos transaction. The timestamp is the saved
+  basis time in UTC, not a live Git observation. Latest returns to this
+  session's most recent loaded snapshot.
+- Refresh reads the committed register again. It does not scan Git, run
+  GitHub sync, write a journal entry or start a migration. Other sessions
+  stay on their own snapshot until they refresh. Tabs sharing the same
+  session cookie share navigation state.
+- Startup and refresh briefly require Kairos' exclusive lock, then release
+  it before rendering. Close an active terminal writer before refreshing.
+  A failed refresh keeps the previous snapshot. For a new or older register
+  use the normal terminal workflow first; the web server will not initialise it.
+
+For an optional browser check with Node, =playwright-core= and Chromium,
+run =node tests/web.cjs=. It uses a temporary register and a separate port.
+
 * Daily workflow
 
 With the UI closed, run =bin/mnemo sync sextant discourse.el= to check just

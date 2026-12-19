@@ -18,6 +18,15 @@
                              (:file "main"))))
   :in-order-to ((test-op (test-op "mnemosyne/tests"))))
 
+(asdf:defsystem "mnemosyne/web"
+  :description "Local read-only development register for Fluxion"
+  :depends-on ("mnemosyne" "fluxion/hunchentoot" "fluxion/client" "bordeaux-threads")
+  :serial t
+  :components ((:file "src/web")
+               (:file "src/web-render")
+               (:static-file "src/register.css")
+               (:static-file "src/landscape.svg")))
+
 (asdf:defsystem "mnemosyne/tests"
   :depends-on ("mnemosyne" "fiveam")
   :serial t

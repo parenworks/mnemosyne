@@ -6,12 +6,25 @@
   (push root asdf:*central-registry*))
 
 (let* ((args (uiop:command-line-arguments))
-       (test-p (equal args '("test"))))
+       (test-p (equal args '("test")))
+       (web-p (equal args '("web"))))
   (handler-case
       (progn
-        (ql:quickload (if test-p :mnemosyne/tests :mnemosyne) :silent t)
-        (if test-p (asdf:test-system :mnemosyne)
-            (uiop:symbol-call :mnemosyne :main args)))
+        (when web-p
+          (let* ((parent (uiop:pathname-parent-directory-pathname
+                          (uiop:pathname-parent-directory-pathname
+                           (uiop:pathname-directory-pathname *load-truename*))))
+                 (root (or (uiop:getenv-pathname "FLUXION_ROOT" :ensure-directory t)
+                           (probe-file (merge-pathnames "_build/fluxion-integration/" parent))
+                           (merge-pathnames "Fluxion/" parent))))
+            (push (truename root) asdf:*central-registry*)
+            (unless (equal (truename root) (truename (asdf:system-source-directory "fluxion")))
+              (error "Could not load Fluxion from ~A" root))))
+        (ql:quickload (cond (test-p :mnemosyne/tests) (web-p :mnemosyne/web) (t :mnemosyne))
+                      :silent t)
+        (cond (test-p (asdf:test-system :mnemosyne))
+              (web-p (uiop:symbol-call :mnemosyne :start-web))
+              (t (uiop:symbol-call :mnemosyne :main args))))
     (error (e)
       (format *error-output* "~&Mnemosyne: ~A~%" e)
       (uiop:quit 1))))

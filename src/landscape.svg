@@ -1,0 +1,42 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 780 240" preserveAspectRatio="none">
+  <defs>
+    <linearGradient id="sky" x2="0" y2="1">
+      <stop stop-color="#e6ebdc"/><stop offset="1" stop-color="#f0dfbf"/>
+    </linearGradient>
+    <pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
+      <path d="M0 0V4" stroke="#fff9e3" stroke-opacity=".25"/>
+    </pattern>
+    <path id="ridge" d="M0 232L146 183 213 184 262 157 290 161 341 126 375 139 402 129 467 159 526 141 589 162 621 152 701 162 780 141V240H0Z"/>
+    <path id="hill" d="M0 240Q182 198 295 202T496 177Q541 166 604 142L660 108 674 112 712 82 727 88 780 51V240Z"/>
+    <path id="tree" d="M0 0l-3 14 2-1-5 11 3-2-5 13 4-2-6 13 9-4v9h2v-9l9 4-6-13 4 2-5-13 3 2-5-11 2 1Z"/>
+    <g id="forest">
+      <use href="#tree" transform="translate(0 20) scale(.8)"/>
+      <use href="#tree" transform="translate(13 4) scale(1.2)"/>
+      <use href="#tree" transform="translate(29 17) scale(.9)"/>
+      <use href="#tree" transform="translate(43 9) scale(1.1)"/>
+      <use href="#tree" transform="translate(57 27) scale(.7)"/>
+    </g>
+  </defs>
+  <path fill="url(#sky)" d="M0 0H780V240H0Z"/>
+  <circle cx="532" cy="90" r="51" fill="#e4a465"/>
+  <path d="M300 138l90-52 26 4 25-14 57 30 17-3 17 9 69-40 23 6 38-20 49 24 69-6v164H300Z" fill="#b4c4b1"/>
+  <path d="M310 122l79-36-25 28 22-8 14-13 16-3 25-14 16 19-16-7-42 33-16-2-19 13Z" fill="#f2efd9"/>
+  <use href="#ridge" fill="#88a898"/><use href="#ridge" fill="url(#hatch)"/>
+  <use href="#hill" fill="#527e71"/><use href="#hill" fill="url(#hatch)"/>
+  <path fill="#aec2ad" d="M123 189Q301 150 426 162T654 169L761 240H0Z"/>
+  <path d="M269 200h168m-137-9h170m-119-10h182m-144-9h61m-13 17h89m-208 23h210" fill="none" stroke="#f6efce" stroke-width="2" opacity=".7"/>
+  <g fill="#376557">
+    <use href="#forest" transform="translate(566 128) scale(.6)"/>
+    <use href="#forest" transform="translate(600 119) scale(.8)"/>
+    <use href="#forest" transform="translate(644 98)"/>
+    <use href="#forest" transform="translate(700 84) scale(1.2)"/>
+    <path d="M425 204Q520 183 573 179T780 110V240H311Z"/>
+  </g>
+  <g fill="#214b40">
+    <use href="#forest" transform="translate(610 139) scale(1.6)"/>
+    <use href="#forest" transform="translate(695 68) scale(2.7)"/>
+    <use href="#tree" transform="translate(758 9) scale(4.4)"/>
+    <path d="M0 240l234-35 119 12 123-6Q612 205 780 153V240Z"/>
+  </g>
+  <path d="M441 46q5 0 9 5 3-6 9-7m-45 16q5 0 8 4 4-6 8-6m33-32q5 0 9 4 3-5 8-6" fill="none" stroke="#34594d" stroke-width="1.8"/>
+</svg>

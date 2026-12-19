@@ -39,7 +39,7 @@
                 (and (equal mode "remember") (or (= 3 (length args))
                                                  (and (= 4 (length args)) (equal (fourth args) "--local"))))
                 (and (= 3 (length args)) (equal mode "restore")))
-      (error "Usage: mnemo [run | preview | scan | sync [--all-states] [--discussions] [PROJECT ...] | capture PROJECT | agent-hook DIRECTORY | remember NAME DIR [--local] | destinations | backup-to NAME | backup DIR | verify FILE | restore FILE NEW-DIRECTORY | test]"))
+      (error "Usage: mnemo [run | web | preview | scan | sync [--all-states] [--discussions] [PROJECT ...] | capture PROJECT | agent-hook DIRECTORY | remember NAME DIR [--local] | destinations | backup-to NAME | backup DIR | verify FILE | restore FILE NEW-DIRECTORY | test]"))
     (when (equal mode "restore")
       (format t "Verified independent register: ~A~%"
               (restore-copy (second args) (third args)

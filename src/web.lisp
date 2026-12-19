@@ -1,0 +1,179 @@
+(in-package #:mnemosyne)
+
+;; Every list, count and detail in an index belongs to one immutable basis.
+(defstruct web-index book sections by-id)
+
+(defun index-snapshot (book)
+  (let ((sections (list (cons "today" (today-items book))
+                        (cons "projects" (projects book))
+                        (cons "tasks" (ordered-tasks book))
+                        (cons "journal" (sort (entries book "note") #'> :key #'id))
+                        (cons "changes" (latest-changes book))
+                        (cons "decisions" (decisions book))
+                        (cons "issues" (ordered-items book "issue"))
+                        (cons "pulls" (ordered-items book "pr"))))
+        (by-id (make-hash-table)))
+    (loop for (section . items) in sections do
+      (dolist (item items) (setf (gethash (id item) by-id) item)))
+    (make-web-index :book book :sections sections :by-id by-id)))
+
+(defun read-register-snapshot ()
+  ;; OPEN-BOOK can create or upgrade a database. Only recover an existing,
+  ;; current-schema register, then release Kairos' writer lock immediately.
+  (multiple-value-bind (base wal)
+      (kairos/checkpoint:recover-from-checkpoint
+       (truename (data-file)) :schema (schema) :encryption-key (database-key))
+    (kairos/storage/wal:wal-close wal)
+    (index-snapshot (make-instance 'register-book :snapshot (tx:make-basis-view base)))))
+
+(defstruct web-view latest index (section "overview") (query "") (offset 0) selected notice)
+
+(defun web-rows (index section)
+  (cdr (assoc section (web-index-sections index) :test #'equal)))
+
+(defun web-project (index item)
+  (if (typep item 'project) item (gethash (project-id item) (web-index-by-id index))))
+
+(defun web-matches (view)
+  (let* ((index (web-view-index view))
+         (query (web-view-query view))
+         (items (web-rows index (web-view-section view))))
+    (if (equal query "") items
+        (remove-if-not
+         (lambda (item)
+           (flet ((matches (s) (search query s :test #'char-equal)))
+             (or (matches (title item)) (matches (title (web-project index item)))
+                 (typecase item
+                   (project (or (matches (branch item)) (matches (git-state item))))
+                   (journal-entry (or (matches (source item)) (matches (body item))))
+                   (sync-record (matches (changes item)))
+                   (github-item (or (matches (github-label item)) (matches (body item))))))))
+         items))))
+
+(defconstant +web-page-size+ 12)
+
+(defun web-transition (old params reload)
+  (let* ((view (copy-web-view old))
+         (index (web-view-index old))
+         (latest (web-view-latest old))
+         (current (basis (web-index-book index)))
+         (maximum (basis (web-index-book latest)))
+         (op (cdr (assoc "op" params :test #'equal)))
+         (arg (cdr (assoc "arg" params :test #'equal))))
+    (setf (web-view-notice view) nil)
+    (flet ((reset-list ()
+             (setf (web-view-selected view) nil (web-view-offset view) 0)))
+      (cond
+        ((and (equal op "section")
+              (or (equal arg "overview") (assoc arg (web-index-sections index) :test #'equal)))
+         (reset-list)
+         (setf (web-view-section view) arg (web-view-query view) ""))
+        ((equal op "search")
+         (let ((text (cdr (assoc "value" params :test #'equal))))
+           (when (and (stringp text) (<= (length text) 120)
+                      (equal arg (web-view-section view)) (not (web-view-selected view)))
+             (reset-list)
+             (setf (web-view-query view) text))))
+        ((equal op "open")
+         (when (and (stringp arg) (<= 1 (length arg) 20) (every #'digit-char-p arg))
+           (let ((item (gethash (parse-integer arg) (web-index-by-id index))))
+             (when item (setf (web-view-selected view) item)))))
+        ((equal op "back") (setf (web-view-selected view) nil))
+        ((equal op "next")
+         (when (< (+ (web-view-offset old) +web-page-size+) (length (web-matches old)))
+           (incf (web-view-offset view) +web-page-size+)))
+        ((equal op "previous")
+         (when (plusp (web-view-offset old)) (decf (web-view-offset view) +web-page-size+)))
+        ((equal op "refresh")
+         (handler-case
+             (let ((new (funcall reload)))
+               (reset-list)
+               (setf (web-view-index view) new (web-view-latest view) new
+                     (web-view-notice view) "Register reloaded. No Git or GitHub scan was run."))
+           (error ()
+             (setf (web-view-notice view)
+                   "Could not reload the register. Close any active writer and try again. Your snapshot is unchanged."))))
+        ((member op '("earlier" "later" "latest") :test #'equal)
+         (let ((target (cond ((equal op "earlier") (max 0 (1- current)))
+                             ((equal op "later") (min maximum (1+ current)))
+                             (t maximum))))
+           (reset-list)
+           (setf (web-view-index view)
+                 (if (= maximum target) latest
+                     (index-snapshot (as-of (web-index-book latest) target))))))))
+    view))
+
+(defclass web-register (fx:component)
+  ((state :reader web-state :initarg :state)
+   (reload :reader web-reload :initarg :reload)
+   (lock :reader web-lock :initform (bt:make-lock "register browser")))
+  (:default-initargs :id "register"))
+
+(defmethod fx:component-mounted ((component web-register) session)
+  (fx:make-effect (list (web-state component))
+    (lambda (state) (declare (ignore state)) (fx:push-component-patch session component))
+    :owner component))
+
+(defun web-boundary (port)
+  ;; Journal text is private. Do not expose any other files or action endpoints.
+  (let ((hosts (list (format nil "127.0.0.1:~D" port) (format nil "localhost:~D" port)))
+        (js (fluxion.client:client-js-string))
+        (art (uiop:read-file-string (asdf:system-relative-pathname :mnemosyne/web "src/landscape.svg")))
+        (css (uiop:read-file-string (asdf:system-relative-pathname :mnemosyne/web "src/register.css"))))
+    (lambda (handler)
+      (lambda (env)
+        (let ((path (getf env :path-info)) (method (getf env :request-method)))
+          (cond
+            ((not (member (gethash "host" (getf env :headers)) hosts :test #'equal))
+             '(403 (:content-type "text/plain") ("Local register only")))
+            ((and (eq method :get) (equal path "/static/fluxion.js"))
+             (list 200 '(:content-type "application/javascript; charset=utf-8") (list js)))
+            ((and (eq method :get) (equal path "/static/register.css"))
+             (list 200 '(:content-type "text/css; charset=utf-8") (list css)))
+            ((and (eq method :get) (equal path "/static/landscape.svg"))
+             (list 200 '(:content-type "image/svg+xml") (list art)))
+            ((or (and (eq method :get) (member path '("/" "/sse" "/health") :test #'equal))
+                 (and (eq method :post) (equal path "/browse")))
+             (funcall handler env))
+            (t '(404 (:content-type "text/plain") ("Not found")))))))))
+
+(defvar *web-stopping* nil)
+
+(defun start-web ()
+  (let* ((port (parse-integer (or (uiop:getenv "MNEMOSYNE_PORT") "5223")))
+         (app (fx:make-fluxion-app :server :hunchentoot :port port :listen-backlog 32
+                                   :session-cookie-name "mnemosyne-sid"
+                                   :request-log nil :max-streams 16 :reactive-scope :session
+                                   :parameter-keys :string))
+         (latest (read-register-snapshot))
+         (lock (bt:make-lock "register reload")))
+    (check-type port (integer 1 65535))
+    (fx:add-middleware app (web-boundary port))
+    (fx:register-component-factory app "register"
+      (lambda ()
+        (let ((index (bt:with-lock-held (lock) latest)))
+          (make-instance 'web-register
+            :state (fx:make-cell (make-web-view :latest index :index index))
+            :reload (lambda () (bt:with-lock-held (lock) (setf latest (read-register-snapshot)))))))
+      :recover t)
+    (fx:register-action app "/browse"
+      (lambda (app params)
+        (declare (ignore app))
+        (let ((component (fx:session-component fx:*current-session* "register")))
+          (bt:with-lock-held ((web-lock component))
+            (let ((state (web-state component)))
+              (setf (fx:cell-value state)
+                    (web-transition (fx:cell-value state) params (web-reload component))))))
+        nil))
+    (setf *web-stopping* nil)
+    (dolist (signal (list sb-unix:sigterm sb-unix:sigint))
+      (sb-sys:enable-interrupt signal
+        (lambda (&rest args) (declare (ignore args)) (setf *web-stopping* t))))
+    (unwind-protect
+         (progn
+           (fx:start app #'web-page :address "127.0.0.1" :debug nil)
+           (format t "~&Mnemosyne at http://127.0.0.1:~D/ (read-only b~D)~%"
+                   port (basis (web-index-book latest)))
+           (finish-output)
+           (loop until *web-stopping* do (sleep 0.2)))
+      (fx:stop app))))
