@@ -268,7 +268,7 @@
          (form-id (web-view-form-id view)))
     (spinneret:with-html-string
       (:form :class "panel detail editor" :data-on-submit "/browse" :data-param-op "save"
-             :data-param-arg form-id
+             :data-param-arg form-id :data-form-only "true"
        (:div :class "eyebrow" (title (web-editor-project editor)))
        (:h1 (format nil "~A ~A" (if item "Edit" "New") (if task-p "task" "note")))
        (:label "Title"

@@ -106,6 +106,8 @@ async function run() {
     await op('later');
     await status('Closed');
     if (edit) {
+      const posts = [];
+      page.on('request', r => { if (r.method() === 'POST') posts.push(r.postDataJSON()); });
       const button = (p, name) => p.getByRole('button', {name, exact: true}).click();
       await button(page, 'example');
       await button(page, 'New note');
@@ -144,6 +146,8 @@ async function run() {
       await op('earlier');
       await page.locator('article pre').filter({hasText:'P1 · Waiting'}).waitFor();
       assert.equal(await page.locator('[data-param-op=edit]').count(), 0);
+      assert(posts.some(r => r.op === 'save' && r.body === 'winning version'));
+      assert(posts.every(r => r.op === 'save' || !('body' in r)), 'draft leaked into navigation');
       console.log('PASS: editing, concurrent drafts, stale rejection, historical task state');
     } else assert.equal(await page.locator('[data-param-op=sync]').count(), 0);
     assert.deepEqual(errors, []);
