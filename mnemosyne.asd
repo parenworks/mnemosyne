@@ -25,7 +25,12 @@
   :components ((:file "src/web")
                (:file "src/web-render")
                (:static-file "src/register.css")
-               (:static-file "src/landscape.svg")))
+               (:module "src/fonts"
+                :components ((:static-file "alegreya-sans-400.woff2")
+                             (:static-file "alegreya-sans-700.woff2")
+                             (:static-file "alegreya-sans-OFL.txt")
+                             (:static-file "fraunces-500.woff2")
+                             (:static-file "fraunces-OFL.txt")))))
 
 (asdf:defsystem "mnemosyne/tests"
   :depends-on ("mnemosyne" "fiveam")

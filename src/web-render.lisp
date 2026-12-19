@@ -69,14 +69,23 @@
                   :data-on-click "/browse" :data-param-op "later" (:raw (web-icon :right))))
         (when (< current latest)
           (:button :class "plain" :data-on-click "/browse" :data-param-op "latest" "Latest"))
-        (:button :class "plain" :title "Read the latest saved register"
+        (:button :class "plain" :title "Read the latest local snapshot without contacting GitHub"
                  :data-on-click "/browse" :data-param-op "refresh"
-          (:raw (web-icon :refresh)) "Refresh"))))))
+          (:raw (web-icon :refresh)) "Reload register"))))))
+
+(defun web-sync-label (index item)
+  (let* ((pair (gethash (sync-key item) (web-index-syncs index)))
+         (failed (and pair (equal (title (car pair)) "Failed")))
+         (success (cdr pair)))
+    (format nil "~:[~;Last sync failed · ~]~A" failed
+            (if success (format nil "Repo synced ~A" (web-date (created success) t))
+                "No saved GitHub sync"))))
 
 (defun web-status (index item)
   (typecase item
     (project (today-state (web-index-book index) item))
     (task (format nil "P~D · ~A" (priority item) (today-state (web-index-book index) item)))
+    (issue (remote-state item))
     (github-item (if (equal (remote-state item) "Open")
                      (today-state (web-index-book index) item) (remote-state item)))
     (dependency (dependency-state item))
@@ -103,6 +112,7 @@
         (:small (typecase item
                   (project (format nil "~A  ·  ~A" (branch item) (subseq (head item) 0 (min 8 (length (head item))))))
                   (journal-entry (format nil "~A  ·  ~A" name (source item)))
+                  (github-item (format nil "~A  ·  ~A" name (web-sync-label index item)))
                   (sync-record (changes item))
                   (t name))))
        (if status
@@ -128,12 +138,28 @@
          "View all" (:raw (web-icon :arrow))))
        (:raw (web-list index (fx:collection-page items limit)))))))
 
-(defun web-overview (index)
-  (let ((recent (first (web-rows index "journal"))))
+(defun web-timeline (view)
+  (let* ((book (web-index-book (web-view-latest view)))
+         (current (basis (web-index-book (web-view-index view))))
+         (end (min (basis book) (max 4 (+ 2 current)))))
+    (spinneret:with-html-string
+      (:div :class "timeline" :role "group" :aria-label "Kairos snapshots"
+       (loop for n from (max 0 (- end 4)) to end
+             for ms = (tx:transaction-time (register-view book) n)
+             for label = (format nil "Snapshot b~D~@[ · ~A~]" n
+                                 (when ms (web-date (+ 2208988800 (floor ms 1000)) t)))
+             do (:button :data-on-click "/browse" :data-param-op "snapshot" :data-param-arg n
+                         :aria-label label :title label :aria-current (if (= n current) "true" "false")
+                  (format nil "b~D" n)))))))
+
+(defun web-overview (view)
+  (let* ((index (web-view-index view))
+         (recent (first (web-rows index "journal"))))
     (spinneret:with-html-string
       (:div :class "hero"
-       (:div :class "eyebrow" "Development register")
-       (:h1 "Where did we" (:br) (:em "leave off?")))
+       (:div (:div :class "eyebrow" "Development register")
+             (:h1 "Where did we leave off?"))
+       (:raw (web-timeline view)))
       (:div :class "spread"
        (:div :class "column"
         (:raw (web-panel index "today" "Needs attention" 5))
@@ -144,7 +170,7 @@
            (:div :class "eyebrow" (:raw (web-icon "decisions")) "Last journal entry")
            (:h2 (title recent))
            (:small (title (web-project index recent)) " · " (web-date (created recent)))
-           (:p (subseq (body recent) 0 (min 600 (length (body recent)))))
+           (:div :class "excerpt" (subseq (body recent) 0 (min 600 (length (body recent)))))
            (:button :class "link" :data-on-click "/browse" :data-param-op "open" :data-param-arg (id recent)
             "Read entry" (:raw (web-icon :arrow)))))
         (:raw (web-panel index "changes" "What changed" 3))
@@ -161,6 +187,8 @@
           (:input :type "search" :aria-label "Search this view" :placeholder "Search this view"
                   :value (web-view-query view) :maxlength 120 :autocomplete "off"
                   :data-on-input "/browse" :data-debounce 200 :data-param-op "search" :data-param-arg section)))
+        (when (member section '("issues" "pulls") :test #'equal)
+          (:p :class "sync-note" "Saved GitHub records. Reload register reads local data only."))
         (:section :class "panel"
          (:raw (web-list (web-view-index view) rows))
          (:div :class "pager"
@@ -181,7 +209,13 @@
       (:article :class "panel detail"
        (:div :class "eyebrow" (if (typep item 'journal-entry) (source item) (web-status index item)))
        (:h1 (web-item-title index item))
-       (:time (web-date (created item) t))
+       (if (typep item 'github-item)
+           (:div :class "sync-note"
+            (:div (web-sync-label index item))
+            (:a :href (format nil "https://github.com/~A/~A/~D" (repository item)
+                              (if (typep item 'issue) "issues" "pull") (item-number item))
+                :target "_blank" :rel "noopener noreferrer" "View on GitHub" (:raw (web-icon :arrow))))
+           (:time (web-date (created item) t)))
        (:pre
         (typecase item
           (project (format nil "~A~%~A  ·  ~A~%~A" (location item) (branch item) (head item) (origin item)))
@@ -211,7 +245,7 @@
         (:div :class "content"
          (when (web-view-notice view) (:p :class "notice" :role "status" (web-view-notice view)))
          (:raw (cond ((web-view-selected view) (web-detail view))
-                     ((equal (web-view-section view) "overview") (web-overview (web-view-index view)))
+                     ((equal (web-view-section view) "overview") (web-overview view))
                      (t (web-directory view))))))))))
 
 (defun web-page (app session env)

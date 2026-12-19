@@ -1,7 +1,21 @@
 (in-package #:mnemosyne)
 
 ;; Every list, count and detail in an index belongs to one immutable basis.
-(defstruct web-index book sections by-id)
+(defstruct web-index book sections by-id syncs)
+
+(defun sync-key (entry)
+  (cons (project-id entry) (string-downcase (repository entry))))
+
+(defun web-syncs (book)
+  ;; A snapshot may be newer than its GitHub data. Keep the latest attempt
+  ;; and last success per checkout and repository, including upstreams.
+  (let ((checks (make-hash-table :test #'equal)))
+    (dolist (record (sort (entries book "sync") #'> :key #'id) checks)
+      (let* ((key (sync-key record))
+             (pair (or (gethash key checks)
+                       (setf (gethash key checks) (cons record nil)))))
+        (unless (or (cdr pair) (equal (title record) "Failed"))
+          (setf (cdr pair) record))))))
 
 (defun index-snapshot (book)
   (let ((sections (list (cons "today" (today-items book))
@@ -15,7 +29,7 @@
         (by-id (make-hash-table)))
     (loop for (section . items) in sections do
       (dolist (item items) (setf (gethash (id item) by-id) item)))
-    (make-web-index :book book :sections sections :by-id by-id)))
+    (make-web-index :book book :sections sections :by-id by-id :syncs (web-syncs book))))
 
 (defun read-register-snapshot ()
   ;; OPEN-BOOK can create or upgrade a database. Only recover an existing,
@@ -52,6 +66,10 @@
 
 (defconstant +web-page-size+ 12)
 
+(defun web-number (arg)
+  (when (and (stringp arg) (<= 1 (length arg) 20) (every #'digit-char-p arg))
+    (parse-integer arg)))
+
 (defun web-transition (old params reload)
   (let* ((view (copy-web-view old))
          (index (web-view-index old))
@@ -62,7 +80,12 @@
          (arg (cdr (assoc "arg" params :test #'equal))))
     (setf (web-view-notice view) nil)
     (flet ((reset-list ()
-             (setf (web-view-selected view) nil (web-view-offset view) 0)))
+             (setf (web-view-selected view) nil (web-view-offset view) 0))
+           (show-index (new)
+             (let ((selected (web-view-selected old)))
+               (setf (web-view-index view) new (web-view-offset view) 0
+                     (web-view-selected view)
+                     (when selected (gethash (id selected) (web-index-by-id new)))))))
       (cond
         ((and (equal op "section")
               (or (equal arg "overview") (assoc arg (web-index-sections index) :test #'equal)))
@@ -75,9 +98,8 @@
              (reset-list)
              (setf (web-view-query view) text))))
         ((equal op "open")
-         (when (and (stringp arg) (<= 1 (length arg) 20) (every #'digit-char-p arg))
-           (let ((item (gethash (parse-integer arg) (web-index-by-id index))))
-             (when item (setf (web-view-selected view) item)))))
+         (let ((item (gethash (web-number arg) (web-index-by-id index))))
+           (when item (setf (web-view-selected view) item))))
         ((equal op "back") (setf (web-view-selected view) nil))
         ((equal op "next")
          (when (< (+ (web-view-offset old) +web-page-size+) (length (web-matches old)))
@@ -87,20 +109,20 @@
         ((equal op "refresh")
          (handler-case
              (let ((new (funcall reload)))
-               (reset-list)
-               (setf (web-view-index view) new (web-view-latest view) new
+               (show-index new)
+               (setf (web-view-latest view) new
                      (web-view-notice view) "Register reloaded. No Git or GitHub scan was run."))
            (error ()
              (setf (web-view-notice view)
                    "Could not reload the register. Close any active writer and try again. Your snapshot is unchanged."))))
-        ((member op '("earlier" "later" "latest") :test #'equal)
+        ((member op '("earlier" "later" "latest" "snapshot") :test #'equal)
          (let ((target (cond ((equal op "earlier") (max 0 (1- current)))
                              ((equal op "later") (min maximum (1+ current)))
+                             ((equal op "snapshot") (web-number arg))
                              (t maximum))))
-           (reset-list)
-           (setf (web-view-index view)
-                 (if (= maximum target) latest
-                     (index-snapshot (as-of (web-index-book latest) target))))))))
+           (when (and target (<= 0 target maximum) (/= current target))
+             (show-index (if (= maximum target) latest
+                             (index-snapshot (as-of (web-index-book latest) target)))))))))
     view))
 
 (defclass web-register (fx:component)
@@ -118,7 +140,10 @@
   ;; Journal text is private. Do not expose any other files or action endpoints.
   (let ((hosts (list (format nil "127.0.0.1:~D" port) (format nil "localhost:~D" port)))
         (js (fluxion.client:client-js-string))
-        (art (uiop:read-file-string (asdf:system-relative-pathname :mnemosyne/web "src/landscape.svg")))
+        (fonts (loop for file in '("alegreya-sans-400.woff2" "alegreya-sans-700.woff2" "fraunces-500.woff2")
+                     collect (cons (concatenate 'string "/static/" file)
+                                   (asdf:system-relative-pathname :mnemosyne/web
+                                     (concatenate 'string "src/fonts/" file)))))
         (css (uiop:read-file-string (asdf:system-relative-pathname :mnemosyne/web "src/register.css"))))
     (lambda (handler)
       (lambda (env)
@@ -130,8 +155,8 @@
              (list 200 '(:content-type "application/javascript; charset=utf-8") (list js)))
             ((and (eq method :get) (equal path "/static/register.css"))
              (list 200 '(:content-type "text/css; charset=utf-8") (list css)))
-            ((and (eq method :get) (equal path "/static/landscape.svg"))
-             (list 200 '(:content-type "image/svg+xml") (list art)))
+            ((and (eq method :get) (assoc path fonts :test #'equal))
+             (list 200 '(:content-type "font/woff2") (cdr (assoc path fonts :test #'equal))))
             ((or (and (eq method :get) (member path '("/" "/sse" "/health") :test #'equal))
                  (and (eq method :post) (equal path "/browse")))
              (funcall handler env))

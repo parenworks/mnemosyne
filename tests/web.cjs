@@ -16,7 +16,14 @@ async function run() {
   delete env.MNEMOSYNE_BACKUP_KEY_FILE;
   let server, browser;
   try {
+    const fixture = path.join(dir, 'example');
+    execFileSync('git', ['init', '-q', '-b', 'main', fixture]);
+    execFileSync('git', ['-C', fixture, 'remote', 'add', 'origin', 'https://github.com/example/tools.git']);
+    fs.copyFileSync(path.join(__dirname, 'fixture-gh.py'), path.join(dir, 'gh'));
+    fs.chmodSync(path.join(dir, 'gh'), 0o700);
+    env.PATH = dir + path.delimiter + env.PATH;
     execFileSync(app, ['scan'], { env });
+    execFileSync(app, ['sync', 'example'], { env });
     const first = fs.readFileSync(db);
     server = spawn(app, ['web'], { env, stdio: ['ignore', 'pipe', 'inherit'] });
     const url = `http://127.0.0.1:${env.MNEMOSYNE_PORT}/`;
@@ -50,16 +57,18 @@ async function run() {
     const last = fs.readFileSync(db);
     assert.ok(last.length > first.length);
     await op('refresh');
-    await page.locator('.bookmark p').filter({ hasText: marker }).waitFor();
-    assert.equal(await page.locator('.bookmark p em').count(), 0);
+    await page.locator('.bookmark .excerpt').filter({ hasText: marker }).waitFor();
+    assert.equal(await page.locator('.bookmark .excerpt em').count(), 0);
     assert.equal(await other.locator('.stepper code').textContent(), snapshot);
     assert.equal(await other.getByText(marker).count(), 0);
-    await op('earlier');
+    await page.locator('.timeline').getByText(snapshot, { exact: true }).click();
     await page.getByText('Historical', { exact: true }).waitFor();
     assert.equal(await page.locator('.stepper code').textContent(), snapshot);
     assert.equal(await page.getByText(marker).count(), 0);
     await op('latest');
-    await page.locator('.bookmark p').filter({ hasText: marker }).waitFor();
+    await page.locator('.bookmark .excerpt').filter({ hasText: marker }).waitFor();
+    await page.getByRole('button', { name: 'Read entry' }).click();
+    await page.locator('article pre').filter({ hasText: marker }).waitFor();
     await page.locator('nav [data-param-arg="journal"]').click();
     await page.getByRole('searchbox').fill('annotation');
     await page.locator('.pager small').filter({ hasText: '1–1 of 1' }).waitFor();
@@ -69,8 +78,21 @@ async function run() {
     await page.getByRole('searchbox').waitFor();
     assert.equal(await page.getByRole('searchbox').inputValue(), 'annotation');
     assert.ok(last.equals(fs.readFileSync(db)), 'history and search must not append');
+    await page.locator('nav [data-param-arg="issues"]').click();
+    await page.locator('.row').filter({ hasText: 'Handle resize' }).click();
+    const status = text => page.locator('.detail .eyebrow').filter({ hasText: text }).waitFor();
+    await status('Open');
+    execFileSync(app, ['sync', 'example'], { env: { ...env, FIXTURE_CLOSED: '1' } });
+    await op('refresh');
+    await status('Closed');
+    assert.match(await page.locator('.detail .sync-note').innerText(), /Repo synced .* UTC/);
+    assert.equal(await page.locator('.detail a').getAttribute('href'), 'https://github.com/example/tools/issues/1');
+    await op('earlier');
+    await status('Open');
+    await op('later');
+    await status('Closed');
     assert.deepEqual(errors, []);
-    console.log('PASS: independent snapshots, CLI writes, refresh, history, escaping and search');
+    console.log('PASS: independent snapshots, CLI writes, reload, history, escaping, search and issue closure');
   } finally {
     if (browser) await browser.close();
     if (server && server.exitCode === null && server.signalCode === null) {

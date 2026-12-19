@@ -15,8 +15,8 @@
                           (uiop:pathname-parent-directory-pathname
                            (uiop:pathname-directory-pathname *load-truename*))))
                  (root (or (uiop:getenv-pathname "FLUXION_ROOT" :ensure-directory t)
-                           (probe-file (merge-pathnames "_build/fluxion-integration/" parent))
-                           (merge-pathnames "Fluxion/" parent))))
+                           (probe-file (merge-pathnames "Fluxion/" parent))
+                           (merge-pathnames "_build/fluxion-integration/" parent))))
             (push (truename root) asdf:*central-registry*)
             (unless (equal (truename root) (truename (asdf:system-source-directory "fluxion")))
               (error "Could not load Fluxion from ~A" root))))

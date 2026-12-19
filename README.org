@@ -75,7 +75,7 @@ bin/mnemo web
 #+end_src
 
 Open [[http://127.0.0.1:5223/][the register]] in a local browser. Stop with Ctrl-C. The launcher
-looks in the sibling =_build/fluxion-integration/= worktree before =Fluxion/=.
+prefers the sibling =Fluxion/= checkout over =_build/fluxion-integration/=.
 Set =FLUXION_ROOT= to override the choice and =MNEMOSYNE_PORT= to change
 the port. Use the same =MNEMOSYNE_DB= and =MNEMOSYNE_KEY_FILE= settings
 as the terminal. There is no login: anyone on this machine who can reach
@@ -84,10 +84,15 @@ the port can see private journal text. Do not forward or proxy this port.
 - The overview combines Today, journal entries, changes and decisions.
   Open a section to search it and page through results. Search includes
   project names and journal bodies. Select a row for details.
-- The arrows step by Kairos transaction. The timestamp is the saved
-  basis time in UTC, not a live Git observation. Latest returns to this
-  session's most recent loaded snapshot.
-- Refresh reads the committed register again. It does not scan Git, run
+- The arrows step by Kairos transaction. Select a point on the overview
+  timeline to jump directly to that snapshot. An open detail follows
+  the same record across snapshots while it exists. Latest returns to
+  this session's most recent loaded snapshot.
+- The header time is the saved Kairos basis in UTC. GitHub records show
+  the last successful sync of that repository, not a live status or the
+  time of the issue's last edit. A later failed sync leaves earlier data
+  intact. Use *View on GitHub* for the current remote record.
+- *Reload register* reads the committed register again. It does not scan Git, run
   GitHub sync, write a journal entry or start a migration. Other sessions
   stay on their own snapshot until they refresh. Tabs sharing the same
   session cookie share navigation state.
@@ -95,6 +100,14 @@ the port can see private journal text. Do not forward or proxy this port.
   it before rendering. Close an active terminal writer before refreshing.
   A failed refresh keeps the previous snapshot. For a new or older register
   use the normal terminal workflow first; the web server will not initialise it.
+
+For example, to bring Fluxion up to date, close the TUI, run
+=bin/mnemo sync Fluxion= and then select *Reload register* in the browser.
+The web server can stay running. The optional sync timer is separate.
+
+The web interface serves local Latin subsets of Alegreya Sans (Fontsource
+5.3.1) and Fraunces (5.3.2). Their SIL Open Font Licenses are in
+[[file:src/fonts/][src/fonts/]]. Browsing the register makes no external font requests.
 
 For an optional browser check with Node, =playwright-core= and Chromium,
 run =node tests/web.cjs=. It uses a temporary register and a separate port.
