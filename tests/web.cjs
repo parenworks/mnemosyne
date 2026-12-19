@@ -106,7 +106,7 @@ async function run() {
     await op('later');
     await status('Closed');
     await op('compare');
-    const delta = page.locator('.delta').filter({hasText:'Handle resize'});
+    const delta = page.locator('.delta').filter({hasText:'example/tools#1 · Handle resize'});
     await delta.getByText('remote/state').waitFor();
     assert.equal(await delta.locator('del').filter({hasText:'Open'}).count(), 1);
     assert.equal(await delta.locator('ins').filter({hasText:'Closed'}).count(), 1);

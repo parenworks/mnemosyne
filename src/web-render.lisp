@@ -322,9 +322,9 @@
          (:div :class "eyebrow"
           (format nil "~A · ~A · ~D" (cond ((not old) "Added") ((not new) "Removed") (t "Changed"))
                   (getf entry :entry/kind) key))
-         (:h2 (when (getf entry :remote/repo) (getf entry :remote/repo) " ")
-              (when (getf entry :remote/number) (format nil "#~D · " (getf entry :remote/number)))
-              (getf entry :entry/title))
+         (:h2 (format nil "~@[~A~]~@[#~D~]~:[~; · ~]~A"
+                      (getf entry :remote/repo) (getf entry :remote/number)
+                      (getf entry :remote/repo) (getf entry :entry/title)))
          (dolist (attr (sort (copy-list attributes) #'string<))
            (unless (member attr '(:entry/created :entry/kind :remote/key))
              (:div :class "change"
