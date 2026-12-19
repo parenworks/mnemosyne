@@ -47,7 +47,7 @@
           (:raw (web-icon key)) label
           (unless (equal key "overview")
             (:small (length (web-rows (web-view-index view) key)))))))
-     (:footer (:raw (web-icon :lock)) "Local · Read only"))))
+     (:footer (:raw (web-icon :lock)) (if (writable-view-p view) "Local · Editing" "Local · Read only")))))
 
 (defun web-toolbar (view)
   (let* ((book (web-index-book (web-view-index view)))
@@ -58,9 +58,14 @@
       (:header
        (:div :class "stamp"
         (:span :class (if (= current latest) "dot" "dot past"))
-        (:strong (if (= current latest) "Snapshot" "Historical"))
+        (:strong (if (= current latest) "Live" "Historical"))
         (when ms (:time (web-date (+ 2208988800 (floor ms 1000)) t))))
        (:div :class "controls"
+        (when (writable-view-p view)
+          (:button :class "plain" :data-on-click "/browse" :data-param-op "scan" "Scan Git")
+          (:button :class "plain" :data-on-click "/browse" :data-param-op "sync-all"
+                   :data-confirm "Check all registered GitHub repositories? This may take several minutes."
+                   "Sync all"))
         (:div :class "stepper"
          (:button :aria-label "Previous snapshot" :title "Previous snapshot" :disabled (zerop current)
                   :data-on-click "/browse" :data-param-op "earlier" (:raw (web-icon :left)))
@@ -69,15 +74,22 @@
                   :data-on-click "/browse" :data-param-op "later" (:raw (web-icon :right))))
         (when (< current latest)
           (:button :class "plain" :data-on-click "/browse" :data-param-op "latest" "Latest"))
-        (:button :class "plain" :title "Read the latest local snapshot without contacting GitHub"
-                 :data-on-click "/browse" :data-param-op "refresh"
-          (:raw (web-icon :refresh)) "Reload register"))))))
+        (when (live-view-p view)
+          (:button :class "plain" :title "Read the latest local snapshot without contacting GitHub"
+                   :data-on-click "/browse" :data-param-op "refresh"
+            (:raw (web-icon :refresh)) "Reload register")))))))
+
+(defvar *web-live* nil)
 
 (defun web-sync-label (index item)
   (let* ((pair (gethash (sync-key item) (web-index-syncs index)))
          (failed (and pair (equal (title (car pair)) "Failed")))
          (success (cdr pair)))
-    (format nil "~:[~;Last sync failed · ~]~A" failed
+    (format nil "~A~A" (cond (failed "Last sync failed · ")
+                            ((and *web-live* success
+                                  (> (- (get-universal-time) (created success)) 14400))
+                             "Stale · ")
+                            (t ""))
             (if success (format nil "Repo synced ~A" (web-date (created success) t))
                 "No saved GitHub sync"))))
 
@@ -209,6 +221,13 @@
       (:article :class "panel detail"
        (:div :class "eyebrow" (if (typep item 'journal-entry) (source item) (web-status index item)))
        (:h1 (web-item-title index item))
+       (when (or (typep item 'github-item) (typep item 'project))
+         (when (typep item 'project)
+           (:div :class "sync-note" (web-sync-label index item)))
+         (when (writable-view-p view)
+           (:button :class "plain" :data-on-click "/browse" :data-param-op "sync"
+                    :data-confirm "Sync this project's GitHub origin and upstream?"
+                    "Sync project")))
        (if (typep item 'github-item)
            (:div :class "sync-note"
             (:div (web-sync-label index item))
@@ -236,13 +255,16 @@
                (:raw (web-list index items))))))))))
 
 (defmethod fx:render ((register web-register))
-  (let ((view (fx:cell-value (web-state register))))
+  (let* ((view (fx:cell-value (web-state register)))
+         (*web-live* (live-view-p view)))
     (spinneret:with-html-string
       (:div :id "register"
        (:raw (web-sidebar view))
        (:main
         (:raw (web-toolbar view))
         (:div :class "content"
+         (when (and (live-view-p view) (web-view-activity view))
+           (:div :class "activity" :role "status" (web-view-activity view)))
          (when (web-view-notice view) (:p :class "notice" :role "status" (web-view-notice view)))
          (:raw (cond ((web-view-selected view) (web-detail view))
                      ((equal (web-view-section view) "overview") (web-overview view))

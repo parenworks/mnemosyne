@@ -25,7 +25,11 @@ async function run() {
     execFileSync(app, ['scan'], { env });
     execFileSync(app, ['sync', 'example'], { env });
     const first = fs.readFileSync(db);
-    server = spawn(app, ['web'], { env, stdio: ['ignore', 'pipe', 'inherit'] });
+    const scheduled = process.argv.includes('--scheduled');
+    const edit = scheduled || process.argv.includes('--edit');
+    const webEnv = { ...env, MNEMOSYNE_SCAN_SECONDS: '0', MNEMOSYNE_SYNC_SECONDS: scheduled ? '4' : '0',
+      MNEMOSYNE_PROJECTS: 'example', FIXTURE_CLOSED: scheduled ? '1' : '' };
+    server = spawn(app, edit ? ['web', '--edit'] : ['web'], { env: webEnv, stdio: ['ignore', 'pipe', 'inherit'] });
     const url = `http://127.0.0.1:${env.MNEMOSYNE_PORT}/`;
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(Error('Web startup timeout')), 60000);
@@ -47,19 +51,30 @@ async function run() {
       assert.equal(await page.evaluate(() => document.body.scrollWidth > innerWidth), false);
       return page;
     }
-    const page = await open(1280), other = await open(390);
+    const page = await open(1280);
+    if (scheduled) {
+      await page.locator('nav [data-param-arg="issues"]').click();
+      await page.locator('.row .badge').filter({ hasText: 'Closed' }).waitFor({ timeout: 20000 });
+      assert.deepEqual(errors, []);
+      console.log('PASS: scheduled project sync published confirmed closure');
+      return;
+    }
+    const other = await open(390), live = await open(1024);
     const op = name => page.locator(`[data-param-op="${name}"]`).first().click();
     const snapshot = await page.locator('.stepper code').textContent();
+    await other.locator('[data-param-op="earlier"]').click();
+    await other.getByText('Historical', { exact: true }).waitFor();
+    const pinned = await other.locator('.stepper code').textContent();
     assert.ok(first.equals(fs.readFileSync(db)), 'opening the web register must not append');
     // A separate CLI process can write while the web views stay pinned.
     const marker = 'Notebook <em>literal</em> & annotation';
     execFileSync(app, ['capture', 'mnemosyne'], { env, input: marker });
     const last = fs.readFileSync(db);
     assert.ok(last.length > first.length);
-    await op('refresh');
+    await live.locator('.bookmark .excerpt').filter({ hasText: marker }).waitFor();
     await page.locator('.bookmark .excerpt').filter({ hasText: marker }).waitFor();
     assert.equal(await page.locator('.bookmark .excerpt em').count(), 0);
-    assert.equal(await other.locator('.stepper code').textContent(), snapshot);
+    assert.equal(await other.locator('.stepper code').textContent(), pinned);
     assert.equal(await other.getByText(marker).count(), 0);
     await page.locator('.timeline').getByText(snapshot, { exact: true }).click();
     await page.getByText('Historical', { exact: true }).waitFor();
@@ -83,7 +98,6 @@ async function run() {
     const status = text => page.locator('.detail .eyebrow').filter({ hasText: text }).waitFor();
     await status('Open');
     execFileSync(app, ['sync', 'example'], { env: { ...env, FIXTURE_CLOSED: '1' } });
-    await op('refresh');
     await status('Closed');
     assert.match(await page.locator('.detail .sync-note').innerText(), /Repo synced .* UTC/);
     assert.equal(await page.locator('.detail a').getAttribute('href'), 'https://github.com/example/tools/issues/1');

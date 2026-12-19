@@ -64,7 +64,8 @@ header { justify-content: space-between; padding: 18px var(--gutter); background
 .dot.past { background: var(--gold); }
 .stamp time { margin-left: 6px; }
 time, small { color: var(--muted); font-size: .84rem; font-variant-numeric: tabular-nums; }
-.controls, .pager { gap: 8px; }
+.controls, .pager { gap: 8px; flex-wrap: wrap; }
+.activity { padding: 12px 0 0; color: var(--sea); font-size: .91rem; }
 .stepper, .plain, .search { border: 1px solid #3b454c; background: var(--panel); border-radius: 7px; }
 .stepper { overflow: hidden; }
 .stepper button { justify-content: center; width: 31px; height: 32px; }

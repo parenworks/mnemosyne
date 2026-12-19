@@ -7,7 +7,7 @@
 
 (let* ((args (uiop:command-line-arguments))
        (test-p (equal args '("test")))
-       (web-p (equal args '("web"))))
+       (web-p (member args '(("web") ("web" "--edit")) :test #'equal)))
   (handler-case
       (progn
         (when web-p
@@ -23,7 +23,7 @@
         (ql:quickload (cond (test-p :mnemosyne/tests) (web-p :mnemosyne/web) (t :mnemosyne))
                       :silent t)
         (cond (test-p (asdf:test-system :mnemosyne))
-              (web-p (uiop:symbol-call :mnemosyne :start-web))
+              (web-p (uiop:symbol-call :mnemosyne :start-web :editable (not (null (second args)))))
               (t (uiop:symbol-call :mnemosyne :main args))))
     (error (e)
       (format *error-output* "~&Mnemosyne: ~A~%" e)

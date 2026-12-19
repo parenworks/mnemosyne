@@ -92,18 +92,41 @@ the port can see private journal text. Do not forward or proxy this port.
   the last successful sync of that repository, not a live status or the
   time of the issue's last edit. A later failed sync leaves earlier data
   intact. Use *View on GitHub* for the current remote record.
-- *Reload register* reads the committed register again. It does not scan Git, run
-  GitHub sync, write a journal entry or start a migration. Other sessions
-  stay on their own snapshot until they refresh. Tabs sharing the same
-  session cookie share navigation state.
+- Live sessions follow the latest recovered basis over SSE. The web process
+  checks the local log every second and coalesces intermediate changes.
+  Historical sessions stay pinned until you select Latest. A repository
+  check older than four hours is marked stale in live views.
+- *Reload register* rereads committed data immediately, not Git or GitHub.
+  Tabs sharing the same session cookie share navigation state.
 - Startup and refresh briefly require Kairos' exclusive lock, then release
   it before rendering. Close an active terminal writer before refreshing.
   A failed refresh keeps the previous snapshot. For a new or older register
   use the normal terminal workflow first; the web server will not initialise it.
 
 For example, to bring Fluxion up to date, close the TUI, run
-=bin/mnemo sync Fluxion= and then select *Reload register* in the browser.
-The web server can stay running. The optional sync timer is separate.
+=bin/mnemo sync Fluxion= and watch the live page update after the writer
+exits. The existing TUI retains its exclusive lock until exit.
+
+** Local jobs
+
+On a trusted single-user host, =bin/mnemo web --edit= enables local writes
+for everyone with access to that port. The ordinary =web= command stays
+read-only. Scan Git, Sync project and Sync all run the existing CLI as
+one background job at a time, with no browser-supplied shell commands.
+GitHub is read-only; sync records results in the local register.
+
+#+begin_src sh
+MNEMOSYNE_PROJECTS="Fluxion mnemosyne" bin/mnemo web --edit
+#+end_src
+
+In edit mode, scans default to every 300 seconds and automatic GitHub
+checks to every 14,400 seconds, starting after one interval. Without an
+explicit space-separated project list there are no scheduled GitHub reads.
+Set =MNEMOSYNE_SCAN_SECONDS= or =MNEMOSYNE_SYNC_SECONDS= to zero to
+disable that schedule. Do not schedule the same jobs via systemd as well.
+Jobs and saves need the writer lock. Failed checks preserve earlier items.
+Shutdown waits for the active CLI job. Run =node tests/web.cjs --scheduled=
+to exercise the scheduler with a local GitHub test double.
 
 The web interface serves local Latin subsets of Alegreya Sans (Fontsource
 5.3.1) and Fraunces (5.3.2). Their SIL Open Font Licenses are in
