@@ -42,7 +42,25 @@
     (index-snapshot (make-instance 'register-book :snapshot (tx:make-basis-view base)))))
 
 (defstruct web-view latest index (section "overview") (query "") (offset 0) selected notice
-  editable activity (minute (floor (get-universal-time) 60)) editor (form-id 0))
+  editable activity (minute (floor (get-universal-time) 60)) editor (form-id 0) comparison)
+
+(defstruct comparison from to rows (offset 0))
+
+(defun compare-snapshots (book from to)
+  ;; DB-DIFF compares endpoint values, not individual edits in the interval.
+  (let* ((db (register-view book))
+         (before (tx:db-as-of db from)) (after (tx:db-as-of db to))
+         (affected (make-hash-table)))
+    (multiple-value-bind (added removed) (tx:db-diff db from to)
+      (dolist (fact (append added removed))
+        (pushnew (d:datom-a fact) (gethash (d:datom-e fact) affected))))
+    (make-comparison
+     :from from :to to
+     :rows (loop for key in (sort (loop for k being the hash-keys of affected collect k) #'>)
+                 for old = (tx:view-pull before key)
+                 for new = (tx:view-pull after key)
+                 when (or (getf old :entry/kind) (getf new :entry/kind))
+                   collect (list key old new (gethash key affected))))))
 
 (defstruct web-editor project original task-p)
 
@@ -50,7 +68,7 @@
   (eq (web-view-index view) (web-view-latest view)))
 
 (defun writable-view-p (view)
-  (and (web-view-editable view) (live-view-p view)))
+  (and (web-view-editable view) (live-view-p view) (not (web-view-comparison view))))
 
 (defun web-rows (index section)
   (cdr (assoc section (web-index-sections index) :test #'equal)))
@@ -149,6 +167,24 @@
                ((and (writable-view-p old) (equal op "save")
                      (eql number (web-view-form-id old)))
                 (setf (web-view-notice view) (save-web-entry view params)))))
+        ((equal op "compare")
+         (let* ((to (if (equal arg "range") (fx:action-field params "to" :type :integer) current))
+                (from (if (equal arg "range") (fx:action-field params "from" :type :integer)
+                          (max 0 (1- current)))))
+           (if (and from to (<= 0 from to maximum))
+               (setf (web-view-comparison view)
+                     (compare-snapshots (web-index-book latest) from to))
+               (setf (web-view-notice view) (format nil "Choose a range from b0 to b~D, oldest first." maximum)))))
+        ((and (web-view-comparison old) (not (member op '("section" "snapshot") :test #'equal)))
+         (let* ((comparison (copy-comparison (web-view-comparison old)))
+                (offset (comparison-offset comparison)))
+           (setf (web-view-comparison view) comparison)
+           (cond ((equal op "back") (setf (web-view-comparison view) nil))
+                 ((and (equal op "previous") (plusp offset))
+                  (decf (comparison-offset comparison) +web-page-size+))
+                 ((and (equal op "next")
+                       (< (+ offset +web-page-size+) (length (comparison-rows comparison))))
+                  (incf (comparison-offset comparison) +web-page-size+)))))
         ((and (writable-view-p old) (member op '("note" "task" "edit") :test #'equal))
          (let* ((selected (web-view-selected old))
                 (edit (equal op "edit")))
@@ -161,7 +197,7 @@
         ((and (equal op "section")
               (or (equal arg "overview") (assoc arg (web-index-sections index) :test #'equal)))
          (reset-list)
-         (setf (web-view-section view) arg (web-view-query view) ""))
+         (setf (web-view-section view) arg (web-view-query view) "" (web-view-comparison view) nil))
         ((equal op "search")
          (let ((text (fx:action-field params "value" :max 120)))
            (when (and text
@@ -198,7 +234,8 @@
                              ((equal op "later") (min maximum (1+ current)))
                              ((equal op "snapshot") number)
                              (t maximum))))
-           (when (and target (<= 0 target maximum) (/= current target))
+           (when (and target (<= 0 target maximum))
+             (setf (web-view-comparison view) nil)
              (show-index (if (= maximum target) latest
                              (index-snapshot (as-of (web-index-book latest) target)))))))))
     view))

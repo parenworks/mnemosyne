@@ -66,8 +66,8 @@ text before saving: even corrections cannot erase prior Kairos history.
 * Local web register
 
 The optional =mnemosyne/web= system uses Fluxion's Hunchentoot adapter
-and Parenscript client. It needs the version with =collection-page= and
-=:session-cookie-name=. The terminal and automation commands do not load it.
+and Parenscript client. It needs Fluxion =a2c6817= or a descendant with
+=action-field= and =data-form-only=. The terminal and automation commands do not load it.
 
 #+begin_src sh
 cd ~/SourceCode/mnemosyne
@@ -106,6 +106,18 @@ the port can see private journal text. Do not forward or proxy this port.
 For example, to bring Fluxion up to date, close the TUI, run
 =bin/mnemo sync Fluxion= and watch the live page update after the writer
 exits. The existing TUI retains its exclusive lock until exit.
+
+** Compare and revisit
+
+*Compare* starts with the displayed transaction and its predecessor.
+Enter a pair of basis numbers, oldest first, to compare arbitrary saved
+snapshots. Open either endpoint or go Back to the original view. The
+comparison does not move forward with new writes. Net changes exclude
+intervening reversals; long values are previewed, not full text diffs.
+Results are paged by record, but Kairos scans both endpoints to compute
+the comparison. Record history links to up to twelve recent transactions
+that touched the selected record, including later versions when browsing
+the past. Times refer to local observations, not remote event times.
 
 ** Journal and task editing
 

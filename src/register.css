@@ -149,6 +149,20 @@ main:only-child { grid-column: 1 / -1; }
 .editor textarea { resize: vertical; }
 .editor .save { margin: 16px 0; background: var(--sea); color: #112522; padding: 0 24px; }
 .editor .save:hover:enabled { background: #b6efdd; }
+.revisions { margin-top: 24px; display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.range { gap: 16px; margin: 18px 0; }
+.range input { width: 5.5rem; padding: 6px; border: 1px solid #485561; border-radius: 5px; background: var(--panel); }
+.delta { padding: 22px; overflow-wrap: anywhere; }
+.delta h2 { margin: 10px 0 18px; }
+.delta .eyebrow { color: var(--gold); }
+.change { display: grid; grid-template-columns: 22% 1fr auto 1fr; gap: 10px; padding: 9px 0;
+  border-top: 1px solid var(--line); align-items: baseline; }
+.change del { color: #f2b8ab; text-decoration: none; }
+.change ins { color: var(--sea); text-decoration: none; }
+@media (max-width: 760px) {
+  .change { grid-template-columns: 1fr auto 1fr; }
+  .change small { grid-column: 1 / -1; }
+}
 @media (max-width: 1160px) {
   #register { grid-template-columns: 202px minmax(0, 1fr); }
   aside { padding: 0 10px; }

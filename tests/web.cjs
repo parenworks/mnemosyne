@@ -105,6 +105,19 @@ async function run() {
     await status('Open');
     await op('later');
     await status('Closed');
+    await op('compare');
+    const delta = page.locator('.delta').filter({hasText:'Handle resize'});
+    await delta.getByText('remote/state').waitFor();
+    assert.equal(await delta.locator('del').filter({hasText:'Open'}).count(), 1);
+    assert.equal(await delta.locator('ins').filter({hasText:'Closed'}).count(), 1);
+    await page.getByLabel('From b').fill('0');
+    await page.locator('form.range button').click();
+    await page.getByText('Open b0',{exact:true}).waitFor();
+    await op('back');
+    await page.locator('.revisions button').last().click();
+    await status('Open');
+    await op('latest');
+    await status('Closed');
     if (edit) {
       const posts = [];
       page.on('request', r => { if (r.method() === 'POST') posts.push(r.postDataJSON()); });

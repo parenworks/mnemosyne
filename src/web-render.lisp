@@ -61,6 +61,7 @@
         (:strong (if (= current latest) "Live" "Historical"))
         (when ms (:time (web-date (+ 2208988800 (floor ms 1000)) t))))
        (:div :class "controls"
+        (:button :class "plain" :data-on-click "/browse" :data-param-op "compare" "Compare")
         (when (writable-view-p view)
           (:button :class "plain" :data-on-click "/browse" :data-param-op "scan" "Scan Git")
           (:button :class "plain" :data-on-click "/browse" :data-param-op "sync-all"
@@ -209,6 +210,19 @@
           (:button :class "plain" :disabled (zerop start) :data-on-click "/browse" :data-param-op "previous" "Previous")
           (:button :class "plain" :disabled (not more) :data-on-click "/browse" :data-param-op "next" "Next")))))))
 
+(defun web-revisions (book item)
+  (let* ((db (register-view book))
+         (txs (sort (remove-duplicates
+                     (mapcar #'d:datom-tx (tx:view-lookup-entity (tx:db-history db) (id item)))) #'>)))
+    (spinneret:with-html-string
+      (:div :class "revisions"
+       (:small "Record history")
+       (dolist (n (fx:collection-page txs 12))
+         (let ((ms (tx:transaction-time db n)))
+           (:button :class "plain" :data-on-click "/browse" :data-param-op "snapshot"
+                    :data-param-arg n :title (when ms (web-date (+ 2208988800 (floor ms 1000)) t))
+                    (format nil "b~D" n))))))))
+
 (defun web-detail (view)
   (let* ((item (web-view-selected view)) (index (web-view-index view))
          (book (web-index-book index)) (project (web-project index item)))
@@ -251,7 +265,8 @@
           (github-item (format nil "~A  ·  ~A~%~%~A~@[~%~%~A~]" (github-label item)
                                (author item) (body item) (discussion item)))
           (sync-record (format nil "~A  ·  ~A~%~%~A~%~A" (remote-name item) (branch item) (changes item) (body item)))
-          (dependency (dependency-label book item)))))
+          (dependency (dependency-label book item))))
+       (:raw (web-revisions (web-index-book (web-view-latest view)) item)))
       (when (typep item 'project)
         (dolist (key '("today" "journal" "changes" "issues" "pulls"))
           (let ((items (remove-if-not (lambda (entry) (and (not (typep entry 'project))
@@ -293,6 +308,54 @@
         (:button :class "plain" :type "button" :data-on-click "/browse" :data-param-op "cancel"
                  :data-confirm "Discard unsaved changes?" "Cancel"))))))
 
+(defun diff-display (value)
+  (cond ((null value) "—")
+        ((equal value "") "(empty)")
+        ((and (stringp value) (> (length value) 120)) (concatenate 'string (subseq value 0 120) "…"))
+        (t (princ-to-string value))))
+
+(defun web-diff-row (row)
+  (destructuring-bind (key old new attributes) row
+    (let ((entry (or new old)))
+      (spinneret:with-html-string
+        (:article :class "panel delta"
+         (:div :class "eyebrow"
+          (format nil "~A · ~A · ~D" (cond ((not old) "Added") ((not new) "Removed") (t "Changed"))
+                  (getf entry :entry/kind) key))
+         (:h2 (when (getf entry :remote/repo) (getf entry :remote/repo) " ")
+              (when (getf entry :remote/number) (format nil "#~D · " (getf entry :remote/number)))
+              (getf entry :entry/title))
+         (dolist (attr (sort (copy-list attributes) #'string<))
+           (unless (member attr '(:entry/created :entry/kind :remote/key))
+             (:div :class "change"
+              (:small (string-downcase (symbol-name attr)))
+              (:del (diff-display (getf old attr))) (:span "→")
+              (:ins (diff-display (getf new attr)))))))))))
+
+(defun web-comparison (view)
+  (let* ((diff (web-view-comparison view)) (rows (comparison-rows diff))
+         (start (comparison-offset diff)) (limit (basis (web-index-book (web-view-latest view)))))
+    (spinneret:with-html-string
+      (:div :class "page-title"
+       (:h1 "Compare snapshots")
+       (:button :class "plain" :data-on-click "/browse" :data-param-op "back" "Back"))
+      (:form :class "controls range" :data-on-submit "/browse" :data-form-only "true"
+             :data-param-op "compare" :data-param-arg "range"
+       (:label "From b" (:input :type "number" :name "from" :value (comparison-from diff) :min 0 :max limit :required t))
+       (:label "To b" (:input :type "number" :name "to" :value (comparison-to diff) :min 0 :max limit :required t))
+       (:button :class "plain" :type "submit" "Compare"))
+      (:div :class "controls range"
+       (:small (format nil "~D record~:P with net changes" (length rows)))
+       (dolist (n (list (comparison-from diff) (comparison-to diff)))
+         (:button :class "link" :data-on-click "/browse" :data-param-op "snapshot" :data-param-arg n
+                  (format nil "Open b~D" n))))
+      (multiple-value-bind (items more) (fx:collection-page rows +web-page-size+ :offset start)
+        (dolist (row items) (:raw (web-diff-row row)))
+        (when (or more (plusp start))
+          (:div :class "pager"
+           (:button :class "plain" :data-on-click "/browse" :data-param-op "previous" :disabled (zerop start) "Previous")
+           (:button :class "plain" :data-on-click "/browse" :data-param-op "next" :disabled (not more) "Next")))))))
+
 (defmethod fx:render ((register web-register))
   (let* ((view (fx:cell-value (web-state register)))
          (*web-live* (live-view-p view)))
@@ -300,12 +363,13 @@
       (:div :id "register"
        (unless (web-view-editor view) (:raw (web-sidebar view)))
        (:main
-        (unless (web-view-editor view) (:raw (web-toolbar view)))
+        (unless (or (web-view-editor view) (web-view-comparison view)) (:raw (web-toolbar view)))
         (:div :class "content"
          (when (and (live-view-p view) (web-view-activity view))
            (:div :class "activity" :role "status" (web-view-activity view)))
          (when (web-view-notice view) (:p :class "notice" :role "status" (web-view-notice view)))
          (:raw (cond ((web-view-editor view) (web-editor-html view))
+                     ((web-view-comparison view) (web-comparison view))
                      ((web-view-selected view) (web-detail view))
                      ((equal (web-view-section view) "overview") (web-overview view))
                      (t (web-directory view))))))))))
