@@ -23,6 +23,8 @@ async function run() {
     fs.chmodSync(path.join(dir, 'gh'), 0o700);
     env.PATH = dir + path.delimiter + env.PATH;
     execFileSync(app, ['scan'], { env });
+    // Give the debounced journal search a non-matching row to filter out.
+    execFileSync(app, ['capture', 'mnemosyne'], { env, input: 'Earlier test note' });
     execFileSync(app, ['sync', 'example'], { env });
     const first = fs.readFileSync(db);
     const scheduled = process.argv.includes('--scheduled');
