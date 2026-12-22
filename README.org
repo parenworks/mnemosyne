@@ -418,3 +418,11 @@ tests. =make integration= (also available as =make smoke=) uses Python 3 to
 drive the real application in a private temporary directory, including a
 separate encrypted restore and a local GitHub CLI test double for paginated
 reads, inline reviews, failure recovery and linked tasks. =NO_COLOR= disables the palette.
+
+* License
+
+Mnemosyne is licensed under the [[file:LICENSE][GNU Affero General Public License]],
+version 3 or any later version (=AGPL-3.0-or-later=).
+
+The bundled [[file:src/fonts/alegreya-sans-OFL.txt][Alegreya Sans]] and [[file:src/fonts/fraunces-OFL.txt][Fraunces]] fonts retain their
+SIL Open Font License 1.1 terms.

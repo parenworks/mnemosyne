@@ -1,5 +1,6 @@
 (asdf:defsystem "mnemosyne"
   :description "A local development register and journal backed by Kairos"
+  :license "AGPL-3.0-or-later"
   :version "0.3.0"
   :depends-on ("kairos" "sb-posix" "yason")
   :serial t
@@ -20,6 +21,7 @@
 
 (asdf:defsystem "mnemosyne/web"
   :description "Local read-only development register for Fluxion"
+  :license "AGPL-3.0-or-later"
   :depends-on ("mnemosyne" "fluxion/hunchentoot" "fluxion/client" "bordeaux-threads")
   :serial t
   :components ((:file "src/web")
@@ -33,6 +35,7 @@
                              (:static-file "fraunces-OFL.txt")))))
 
 (asdf:defsystem "mnemosyne/tests"
+  :license "AGPL-3.0-or-later"
   :depends-on ("mnemosyne" "fiveam")
   :serial t
   :components ((:file "tests/register")
