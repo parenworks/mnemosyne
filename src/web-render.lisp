@@ -47,7 +47,11 @@
           (:raw (web-icon key)) label
           (unless (equal key "overview")
             (:small (length (web-rows (web-view-index view) key)))))))
-     (:footer (:raw (web-icon :lock)) (if (writable-view-p view) "Local · Editing" "Local · Read only")))))
+     (:footer (:raw (web-icon :lock))
+              (cond ((and (web-view-tailnet view) (writable-view-p view)) "Tailnet · Editing")
+                    ((web-view-tailnet view) "Tailnet · Read only")
+                    ((writable-view-p view) "Local · Editing")
+                    (t "Local · Read only"))))))
 
 (defun web-toolbar (view)
   (let* ((book (web-index-book (web-view-index view)))
@@ -62,7 +66,7 @@
         (when ms (:time (web-date (+ 2208988800 (floor ms 1000)) t))))
        (:div :class "controls"
         (:button :class "plain" :data-on-click "/browse" :data-param-op "compare" "Compare")
-        (when (writable-view-p view)
+        (when (local-job-view-p view)
           (:button :class "plain" :data-on-click "/browse" :data-param-op "scan" "Scan Git")
           (:button :class "plain" :data-on-click "/browse" :data-param-op "sync-all"
                    :data-confirm "Check all registered GitHub repositories? This may take several minutes."
@@ -246,7 +250,7 @@
        (when (or (typep item 'github-item) (typep item 'project))
          (when (typep item 'project)
            (:div :class "sync-note" (web-sync-label index item)))
-         (when (writable-view-p view)
+         (when (local-job-view-p view)
            (:button :class "plain" :data-on-click "/browse" :data-param-op "sync"
                     :data-confirm "Sync this project's GitHub origin and upstream?"
                     "Sync project")))

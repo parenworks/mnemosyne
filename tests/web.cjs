@@ -3,9 +3,56 @@ const assert = require('node:assert/strict');
 const { execFileSync, spawn } = require('node:child_process');
 const { once } = require('node:events');
 const fs = require('node:fs');
+const http = require('node:http');
+const https = require('node:https');
 const os = require('node:os');
 const path = require('node:path');
 const { chromium } = require('playwright-core');
+
+// The test proxy supplies a synthetic identity. No Tailscale connection,
+// production credentials or publicly issued certificates are involved.
+async function tailnetProxy(dir, env) {
+  const host = env.MNEMOSYNE_TAILNET_HOST;
+  const upstream = { hostname: '127.0.0.1', port: env.MNEMOSYNE_PORT };
+  const trusted = { host, 'x-forwarded-proto': 'https', 'tailscale-user-login': env.MNEMOSYNE_TAILNET_LOGIN };
+  const denied = (path, headers, method = 'GET') => new Promise((resolve, reject) => {
+    const req = http.request({ ...upstream, path, method, headers, timeout: 3000 }, res => {
+      res.resume();
+      assert.equal(res.statusCode, 403, path);
+      assert.equal(res.headers['set-cookie'], undefined);
+      resolve();
+    });
+    req.on('timeout', () => req.destroy(Error('Access check timed out')));
+    req.on('error', reject);
+    req.end();
+  });
+  for (const path of ['/', '/sse', '/health', '/static/register.css', '/static/fluxion.js']) {
+    await denied(path, {host, 'x-forwarded-proto': 'https'});
+    await denied(path, {...trusted, 'tailscale-user-login': 'another@example.invalid'});
+  }
+  await denied('/', {...trusted, host: 'localhost:5224'});
+  await denied('/', {...trusted, 'x-forwarded-proto': 'http'});
+  await denied('/', {...trusted, 'tailscale-funnel-request': 'true'});
+  await denied('/browse', trusted, 'POST');
+  await denied('/browse', {...trusted, origin: 'https://other.example.invalid'}, 'POST');
+  const key = path.join(dir, 'fixture.key'), cert = path.join(dir, 'fixture.crt');
+  execFileSync('openssl', ['req', '-x509', '-newkey', 'ec', '-pkeyopt', 'ec_paramgen_curve:P-256',
+    '-nodes', '-days', '1', '-subj', `/CN=${host}`, '-addext', `subjectAltName=DNS:${host}`,
+    '-keyout', key, '-out', cert], {stdio: 'ignore'});
+  const proxy = https.createServer({key: fs.readFileSync(key), cert: fs.readFileSync(cert)}, (req, res) => {
+    const out = http.request({...upstream, path: req.url, method: req.method,
+      headers: {...req.headers, ...trusted}}, response => {
+      res.writeHead(response.statusCode, response.headers);
+      response.pipe(res);
+    });
+    out.on('error', () => res.destroy());
+    res.on('close', () => out.destroy());
+    req.pipe(out);
+  });
+  proxy.listen(0, '127.0.0.1');
+  await once(proxy, 'listening');
+  return proxy;
+}
 
 async function run() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mnemosyne-web-'));
@@ -14,7 +61,7 @@ async function run() {
   const env = { ...process.env, MNEMOSYNE_ROOT: dir, MNEMOSYNE_DB: db, MNEMOSYNE_PORT: '25223' };
   delete env.MNEMOSYNE_KEY_FILE;
   delete env.MNEMOSYNE_BACKUP_KEY_FILE;
-  let server, browser;
+  let server, browser, proxy;
   try {
     const fixture = path.join(dir, 'example');
     execFileSync('git', ['init', '-q', '-b', 'main', fixture]);
@@ -29,10 +76,19 @@ async function run() {
     const first = fs.readFileSync(db);
     const scheduled = process.argv.includes('--scheduled');
     const edit = scheduled || process.argv.includes('--edit');
+    const tailnet = process.argv.includes('--tailnet');
+    assert(!(tailnet && scheduled));
     const webEnv = { ...env, MNEMOSYNE_SCAN_SECONDS: '0', MNEMOSYNE_SYNC_SECONDS: scheduled ? '4' : '0',
       MNEMOSYNE_PROJECTS: 'example', FIXTURE_CLOSED: scheduled ? '1' : '' };
-    server = spawn(app, edit ? ['web', '--edit'] : ['web'], { env: webEnv, stdio: ['ignore', 'pipe', 'inherit'] });
-    const url = `http://127.0.0.1:${env.MNEMOSYNE_PORT}/`;
+    if (tailnet) {
+      webEnv.MNEMOSYNE_TAILNET_HOST = 'register.fixture.ts.net';
+      webEnv.MNEMOSYNE_TAILNET_LOGIN = 'owner@example.invalid';
+    }
+    const args = ['web'];
+    if (tailnet) args.push('--tailnet');
+    if (edit) args.push('--edit');
+    server = spawn(app, args, { env: webEnv, stdio: ['ignore', 'pipe', 'inherit'] });
+    let url = `http://127.0.0.1:${env.MNEMOSYNE_PORT}/`;
     await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(Error('Web startup timeout')), 60000);
       server.once('exit', () => { clearTimeout(timer); reject(Error('Web server exited')); });
@@ -40,10 +96,16 @@ async function run() {
         if (chunk.toString().includes(url)) { clearTimeout(timer); resolve(); }
       });
     });
-    browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/usr/bin/chromium' });
+    const flags = [];
+    if (tailnet) {
+      proxy = await tailnetProxy(dir, webEnv);
+      url = `https://${webEnv.MNEMOSYNE_TAILNET_HOST}/`;
+      flags.push('--no-proxy-server', `--host-resolver-rules=MAP ${webEnv.MNEMOSYNE_TAILNET_HOST} 127.0.0.1:${proxy.address().port}`);
+    }
+    browser = await chromium.launch({ executablePath: process.env.CHROMIUM || '/usr/bin/chromium', args: flags });
     const errors = [];
     async function open(width) {
-      const page = await browser.newPage({ viewport: { width, height: 850 } });
+      const page = await browser.newPage({ viewport: { width, height: 850 }, ignoreHTTPSErrors: tailnet });
       page.setDefaultTimeout(5000);
       page.on('pageerror', error => errors.push(error.message));
       page.on('console', msg => { if (msg.type() === 'error') errors.push(msg.text()); });
@@ -54,6 +116,14 @@ async function run() {
       return page;
     }
     const page = await open(1280);
+    if (tailnet) {
+      assert.match(await page.locator('aside footer').innerText(), edit ? /Tailnet.*Editing/ : /Tailnet.*Read only/);
+      const cookie = (await page.context().cookies()).find(c => c.name === '__Host-mnemosyne-sid');
+      assert(cookie && cookie.secure && cookie.httpOnly && cookie.sameSite === 'Lax');
+      assert.equal(await page.locator('[data-param-op="scan"]').count(), 0);
+      assert.equal(await page.locator('[data-param-op="sync-all"]').count(), 0);
+      console.log('PASS: identity, host, TLS, origin and private streaming routes; Secure session');
+    }
     if (scheduled) {
       await page.locator('nav [data-param-arg="issues"]').click();
       await page.locator('.row .badge').filter({ hasText: 'Closed' }).waitFor({ timeout: 20000 });
@@ -120,6 +190,7 @@ async function run() {
     await status('Open');
     await op('latest');
     await status('Closed');
+    if (tailnet) assert.equal(await page.locator('[data-param-op=sync]').count(), 0);
     if (edit) {
       const posts = [];
       page.on('request', r => { if (r.method() === 'POST') posts.push(r.postDataJSON()); });
@@ -169,6 +240,7 @@ async function run() {
     console.log('PASS: independent snapshots, CLI writes, reload, history, escaping, search and issue closure');
   } finally {
     if (browser) await browser.close();
+    if (proxy) proxy.close();
     if (server && server.exitCode === null && server.signalCode === null) {
       const stopped = once(server, 'exit');
       server.kill('SIGTERM');

@@ -1,0 +1,18 @@
+[Unit]
+Description=Mnemosyne read-only backend for Tailscale Serve
+
+[Service]
+Type=exec
+WorkingDirectory=%h/SourceCode/mnemosyne
+Environment=PATH=/usr/local/bin:/usr/bin
+Environment=MNEMOSYNE_PORT=5224
+EnvironmentFile=%h/.config/mnemosyne/tailnet.env
+UMask=0077
+ExecStart=%h/SourceCode/mnemosyne/bin/mnemo web --tailnet
+Restart=on-failure
+RestartSec=30s
+TimeoutStopSec=90s
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target

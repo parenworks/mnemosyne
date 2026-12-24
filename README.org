@@ -156,6 +156,52 @@ The web interface serves local Latin subsets of Alegreya Sans (Fontsource
 For an optional browser check with Node, =playwright-core= and Chromium,
 run =node tests/web.cjs=. It uses a temporary register and a separate port.
 
+** Optional Tailscale access
+
+Keep the local editor on 127.0.0.1:5223. Never put that port behind a
+proxy. On a trusted single-user host, =bin/mnemo web --tailnet= starts
+a separate read-only listener on 127.0.0.1:5224. It trusts Tailscale
+Serve on the same machine to authenticate the peer, discard client
+identity headers and supply its login. Local processes can set those
+headers, so this is not a security boundary against local users. Do
+not use Funnel, another reverse proxy or a shared host.
+
+Set these two values in =~/.config/mnemosyne/tailnet.env= (mode 0600).
+Use the machine's full MagicDNS name without a trailing dot and one
+exact Tailscale login, not a display name or a wildcard. Include the
+same database path and live key file settings if using a custom register.
+
+#+begin_example
+MNEMOSYNE_TAILNET_HOST=machine.example.ts.net
+MNEMOSYNE_TAILNET_LOGIN=owner@example.org
+#+end_example
+
+Check =tailscale serve status= before reserving the HTTPS root. Limit
+tailnet access to trusted devices. HTTPS certificate issuance can record
+the DNS name in public certificate transparency logs. To opt in:
+
+#+begin_src sh
+cp -n systemd/mnemosyne-tailnet.service ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now mnemosyne-tailnet.service
+tailscale serve --bg --https=443 http://127.0.0.1:5224
+#+end_src
+
+Visit the HTTPS name on another device signed into the allowed account.
+Tagged nodes without a login are denied. The remote session uses its own
+Secure cookie. The supplied unit is read-only by default. To let the
+allowed account create and edit journal entries and tasks, change its
+command to =bin/mnemo web --tailnet --edit= (keeping the absolute path),
+reload the user manager and restart the unit. Confirm the sidebar shows
+=Tailnet · Editing=. Historical snapshots remain read-only. Git scans,
+GitHub sync and their schedules remain local even when editing is enabled.
+To withdraw this dedicated
+route, run =tailscale serve --https=443 off= and stop and disable
+=mnemosyne-tailnet.service=. Stop the backend to close existing streams.
+Run =node tests/web.cjs --tailnet= and =node tests/web.cjs --tailnet --edit=
+with OpenSSL installed for an isolated
+HTTPS proxy and Chromium test using synthetic identities.
+
 * Daily workflow
 
 With the UI closed, run =bin/mnemo sync sextant discourse.el= to check just
@@ -191,6 +237,37 @@ appear too. This is outstanding work, not a list restricted to today's dates.
   or full directory, then the reason. =D= shows the links; =x= resolves
   the selected one. Active blockers move open tasks into the Blocked
   group on Today without overwriting their status. Cycles are rejected.
+
+* Local development references
+
+=bin/mnemo references-json= reads the current register without scanning
+or editing projects. Each row is =[name, absolute-directory, project-id,
+decisions]=. Decisions are pairs of ADR label and entry ID. The list
+omits journal text, decision titles, rationale, tasks and remote URLs.
+It contains private checkout paths. Pipe it directly into a trusted
+local tool such as =hypo dev-link= rather than publishing it. Like
+=projects-json= it requires the register lock.
+
+* Reviewed IRC captures
+
+=bin/mnemo projects-json= prints a JSON array of =[title, absolute-path]=
+pairs from the existing register. It does not scan Git or initialise a
+register. =bin/mnemo capture-irc= reads one reviewed JSON object from
+standard input, never from IRC directly. Both commands require the current
+schema and release the writer lock before the next invocation.
+
+#+begin_src json
+{"projectName":"example","project":"/home/me/SourceCode/example/","kind":"task","title":"Review the parser","body":"IRC test #dev | 2026-12-22T12:00:00Z | <example> Can you review the parser?","priority":2,"state":"Waiting"}
+#+end_src
+
+Use the exact pair returned by =projects-json=. For =kind= of =note= or
+=decision= omit =priority= and =state=. A task requires priority 0 to 4
+and state =Open=, =Waiting= or =Blocked=. Decisions use the normal ADR
+sequence. Exact matches on project, kind, title and body are not inserted
+again; this does not edit an existing task. Success prints =SAVED bN= or
+=DUPLICATE bN=. As with manual notes, review the text before capture:
+previous versions stay in Kairos history. No new background service,
+automatic import, or automatic backup is started.
 
 * Agent summaries (optional)
 
@@ -404,10 +481,32 @@ systemctl --user enable --now mnemosyne-backup.timer
 systemctl --user list-timers 'mnemosyne-*'
 #+end_src
 
-Sync runs every four hours at :15 and backup at 19:00 local time, while
-the user manager runs. Missed runs catch up on activation. Failed backup
-attempts retry every 15 minutes (up to five starts in two hours). Check
-=journalctl --user -u mnemosyne-backup.service= for errors. Disable a job
+Sync runs every four hours at :15. The backup timer checks every 15
+minutes and after login. The Python 3 helper =bin/mnemo-backup= backs up
+once per daily interval starting at 19:00 local time, including the most
+recent interval on first activation. It serializes attempts and skips
+targets already verified this interval. The local encrypted archive and
+the remembered destination use independent Kairos snapshots and in-memory
+restore checks. Both refuse to write without a key. A missing mount does
+not prevent a local backup. Failed targets retry until verified, even
+after a long outage. Catch-up saves current data, not a reconstruction of
+each missing day. Nothing automatically removes old files.
+
+Local archives and =history.jsonl= live alongside the register in
+=register.log.backups/= (or =DBNAME.backups/=). The log records attempts,
+outcomes and missed days outside the register, including when the register
+is busy. Desktop notifications are best effort. Run =bin/mnemo-backup
+--status= to see the current interval and most recent result per target;
+this reports recorded verification, not a live check of the NAS. Use
+=bin/mnemo verify FILE= for a fresh restore check. To run the check now:
+
+#+begin_src sh
+systemctl --user start mnemosyne-backup.service
+bin/mnemo-backup --status
+#+end_src
+
+After replacing older units, reload the user manager and restart the
+timer. Check =journalctl --user -u mnemosyne-backup.service= for errors. Disable a job
 with =systemctl --user disable --now mnemosyne-backup.timer= or its sync
 equivalent. Stopping a timer does not interrupt an already running job.
 

@@ -1,8 +1,9 @@
 [Unit]
-Description=Daily Mnemosyne backup
+Description=Check the daily Mnemosyne backup and retry incomplete targets
 
 [Timer]
-OnCalendar=*-*-* 19:00:00
+OnCalendar=*-*-* *:00/15:00
+OnStartupSec=2min
 Persistent=true
 
 [Install]

@@ -41,7 +41,7 @@
     (kairos/storage/wal:wal-close wal)
     (index-snapshot (make-instance 'register-book :snapshot (tx:make-basis-view base)))))
 
-(defstruct web-view latest index (section "overview") (query "") (offset 0) selected notice
+(defstruct web-view latest index (section "overview") (query "") (offset 0) selected notice tailnet
   editable activity (minute (floor (get-universal-time) 60)) editor (form-id 0) comparison)
 
 (defstruct comparison from to rows (offset 0))
@@ -69,6 +69,9 @@
 
 (defun writable-view-p (view)
   (and (web-view-editable view) (live-view-p view) (not (web-view-comparison view))))
+
+(defun local-job-view-p (view)
+  (and (not (web-view-tailnet view)) (writable-view-p view)))
 
 (defun web-rows (index section)
   (cdr (assoc section (web-index-sections index) :test #'equal)))
@@ -213,7 +216,7 @@
            (incf (web-view-offset view) +web-page-size+)))
         ((equal op "previous")
          (when (plusp (web-view-offset old)) (decf (web-view-offset view) +web-page-size+)))
-        ((and schedule (writable-view-p old) (member op '("sync" "scan" "sync-all") :test #'equal))
+        ((and schedule (local-job-view-p old) (member op '("sync" "scan" "sync-all") :test #'equal))
          (let ((item (web-view-selected old)))
            (setf (web-view-notice view)
                  (cond ((equal op "scan") (funcall schedule '("scan")))
@@ -251,9 +254,31 @@
     (lambda (state) (declare (ignore state)) (fx:push-component-patch session component))
     :owner component))
 
-(defun web-boundary (port)
+(defun tailnet-policy ()
+  ;; Only Tailscale Serve may proxy this separate loopback listener. Serve
+  ;; removes incoming identity headers and supplies the authenticated login.
+  (let* ((host (uiop:getenv "MNEMOSYNE_TAILNET_HOST"))
+         (login (uiop:getenv "MNEMOSYNE_TAILNET_LOGIN"))
+         (origin (concatenate 'string "https://" host)))
+    (unless (and host (uiop:string-suffix-p host ".ts.net")
+                 (every (lambda (c) (or (alphanumericp c) (find c ".-"))) host)
+                 (plusp (length login))
+                 (every (lambda (c) (or (alphanumericp c) (find c ".-+_@"))) login))
+      (error "Set MNEMOSYNE_TAILNET_HOST to the ts.net name and MNEMOSYNE_TAILNET_LOGIN to one owner login."))
+    (lambda (env)
+      (let ((headers (getf env :headers)))
+        (and (equal "127.0.0.1" (getf env :remote-addr))
+             (equal host (gethash "host" headers))
+             (equal "https" (gethash "x-forwarded-proto" headers))
+             (not (gethash "tailscale-funnel-request" headers))
+             (equal login (gethash "tailscale-user-login" headers))
+             (or (and (eq :get (getf env :request-method)) (not (gethash "origin" headers)))
+                 (equal origin (gethash "origin" headers))))))))
+
+(defun web-boundary (port &key tailnet)
   ;; Journal text is private. Do not expose any other files or action endpoints.
   (let ((hosts (list (format nil "127.0.0.1:~D" port) (format nil "localhost:~D" port)))
+        (authorize (when tailnet (tailnet-policy)))
         (js (fluxion.client:client-js-string))
         (fonts (loop for file in '("alegreya-sans-400.woff2" "alegreya-sans-700.woff2" "fraunces-500.woff2")
                      collect (cons (concatenate 'string "/static/" file)
@@ -264,8 +289,9 @@
       (lambda (env)
         (let ((path (getf env :path-info)) (method (getf env :request-method)))
           (cond
-            ((not (member (gethash "host" (getf env :headers)) hosts :test #'equal))
-             '(403 (:content-type "text/plain") ("Local register only")))
+            ((not (if authorize (funcall authorize env)
+                      (member (gethash "host" (getf env :headers)) hosts :test #'equal)))
+             '(403 (:content-type "text/plain" :cache-control "no-store") ("Access denied")))
             ((and (eq method :get) (equal path "/static/fluxion.js"))
              (list 200 '(:content-type "application/javascript; charset=utf-8") (list js)))
             ((and (eq method :get) (equal path "/static/register.css"))
@@ -274,7 +300,12 @@
              (list 200 '(:content-type "font/woff2") (cdr (assoc path fonts :test #'equal))))
             ((or (and (eq method :get) (member path '("/" "/sse" "/health") :test #'equal))
                  (and (eq method :post) (equal path "/browse")))
-             (funcall handler env))
+             (let ((response (funcall handler env)))
+               ;; Streaming responses are functions, not header lists.
+               (when (and tailnet (consp response) (getf (second response) :set-cookie))
+                 (setf (getf (second response) :set-cookie)
+                       (concatenate 'string (getf (second response) :set-cookie) "; Secure")))
+               response))
             (t '(404 (:content-type "text/plain") ("Not found")))))))))
 
 (defvar *web-stopping* nil)
@@ -320,19 +351,20 @@
     (check-type seconds (integer 0 *))
     seconds))
 
-(defun start-web (&key editable)
-  (let* ((port (parse-integer (or (uiop:getenv "MNEMOSYNE_PORT") "5223")))
+(defun start-web (&key editable tailnet)
+  (let* ((port (parse-integer (or (uiop:getenv "MNEMOSYNE_PORT") (if tailnet "5224" "5223"))))
          (app (fx:make-fluxion-app :server :hunchentoot :port port :listen-backlog 32
-                                   :session-cookie-name "mnemosyne-sid"
+                                   :session-cookie-name (if tailnet "__Host-mnemosyne-sid" "mnemosyne-sid")
                                    :request-log nil :max-streams 16 :reactive-scope :session
                                    :parameter-keys :string))
          (stamp (web-file-stamp))
          (latest (read-register-snapshot))
          (lock (bt:make-lock "register reload"))
-         (scan (if editable (web-job-interval "MNEMOSYNE_SCAN_SECONDS" 300) 0))
+         (local-jobs (and editable (not tailnet)))
+         (scan (if local-jobs (web-job-interval "MNEMOSYNE_SCAN_SECONDS" 300) 0))
          (projects (uiop:split-string (or (uiop:getenv "MNEMOSYNE_PROJECTS") "")))
          (projects (remove "" projects :test #'equal))
-         (sync (if (and editable projects) (web-job-interval "MNEMOSYNE_SYNC_SECONDS" 14400) 0))
+         (sync (if (and local-jobs projects) (web-job-interval "MNEMOSYNE_SYNC_SECONDS" 14400) 0))
          (next-scan (+ (get-universal-time) scan))
          (next-sync (+ (get-universal-time) sync))
          (job nil) (process nil) (status nil))
@@ -370,12 +402,12 @@
                      (unless (equal stamp (web-file-stamp)) (reload-index))
                    (error () (setf message "Register unavailable. Keeping the last snapshot and retrying.")))
                  (publish-web-index app (bt:with-lock-held (lock) latest) message))))
-    (fx:add-middleware app (web-boundary port))
+    (fx:add-middleware app (web-boundary port :tailnet tailnet))
     (fx:register-component-factory app "register"
       (lambda ()
         (let ((index (bt:with-lock-held (lock) latest)))
           (make-instance 'web-register
-            :state (fx:make-cell (make-web-view :latest index :index index :editable editable))
+            :state (fx:make-cell (make-web-view :latest index :index index :editable editable :tailnet tailnet))
             :reload #'reload-index)))
       :recover t)
     (fx:register-action app "/browse"
@@ -385,7 +417,8 @@
           (bt:with-lock-held ((web-lock component))
             (let ((state (web-state component)))
               (setf (fx:cell-value state)
-                    (web-transition (fx:cell-value state) params (web-reload component) #'schedule)))))
+                    (web-transition (fx:cell-value state) params (web-reload component)
+                                    (when local-jobs #'schedule))))))
         nil))
     (setf *web-stopping* nil)
     (dolist (signal (list sb-unix:sigterm sb-unix:sigint))
@@ -395,7 +428,9 @@
          (progn
            (fx:start app #'web-page :address "127.0.0.1" :debug nil)
            (format t "~&Mnemosyne at http://127.0.0.1:~D/ (~A b~D)~%"
-                   port (if editable "local editing" "read-only") (basis (web-index-book latest)))
+                   port (cond ((and tailnet editable) "Tailscale Serve, editing")
+                              (tailnet "Tailscale Serve, read-only") (editable "local editing")
+                              (t "read-only")) (basis (web-index-book latest)))
            (finish-output)
            (loop until *web-stopping* do
              (handler-case (tick)

@@ -1,6 +1,7 @@
 """Drive the real TUI, isolated Git fixtures and an encrypted Kairos register."""
 
 import fcntl
+import json
 import os
 from pathlib import Path
 import pty
@@ -181,6 +182,7 @@ def check_automation(root, env):
     invoke("remember", "NAS", backups, fail=True)
     invoke("remember", "external", backups, "--local")
     invoke("backup-to", "external", fail=True)
+    invoke("backup-encrypted", backups, fail=True)
     assert not list(backups.glob("*.kdb"))
     env["MNEMOSYNE_BACKUP_KEY_FILE"] = str(root / "key")
     invoke("backup-to", "external")
@@ -204,12 +206,47 @@ def check_automation(root, env):
     print("PASS: summary selection, duplicate hook, local mount checks, fail-closed encryption and restored data")
 
 
+def check_scheduled_backups(root, env):
+    target = root / "test share"
+    target.mkdir()
+    env = dict(env, MNEMOSYNE_DB=str(root / "daily.log"), MNEMOSYNE_DESTINATION="NAS",
+               MNEMOSYNE_BACKUP_KEY_FILE=str(root / "key"))
+    env.pop("MNEMOSYNE_KEY_FILE", None)
+    # Do not deliver fixture notifications to the desktop.
+    (root / "notify-send").symlink_to("/usr/bin/true")
+    env["PATH"] = str(root) + os.pathsep + env["PATH"]
+    local = root / "daily.log.backups"
+    job = APP.with_name("mnemo-backup")
+    subprocess.run([APP, "scan"], env=env, check=True)
+    subprocess.run([APP, "remember", "NAS", target, "--local"], env=env, check=True)
+    offline = target.rename(root / "offline")
+    assert subprocess.run([job], env=env).returncode == 1
+    first, = local.glob("*.kdb")
+    assert not target.exists()
+    assert subprocess.run([job, "--status"], env=env).returncode == 1
+    offline.rename(target)
+    subprocess.run([job], env=env, check=True)
+    subprocess.run([job], env=env, check=True)
+    subprocess.run([job, "--status"], env=env, check=True)
+    remote, = target.glob("*.kdb")
+    assert list(local.glob("*.kdb")) == [first]
+    for file in (first, remote):
+        subprocess.run([APP, "verify", file], env=env, check=True)
+        assert subprocess.run([APP, "verify", file], env=dict(env, MNEMOSYNE_BACKUP_KEY_FILE=""),
+                              capture_output=True).returncode != 0
+    events = [json.loads(line) for line in (local / "history.jsonl").read_text().splitlines()]
+    assert [e["state"] for e in events if e["target"] == "destination:NAS"] == [
+        "started", "failed", "started", "verified"]
+    print("PASS: offline destination, independent encrypted local archive, catch-up and deduplication")
+
+
 def integration(root):
     key = root / "key"
     key.write_bytes(os.urandom(32))
     env = dict(os.environ, MNEMOSYNE_DB=str(root / "register.log"), MNEMOSYNE_ROOT=str(root),
                MNEMOSYNE_KEY_FILE=str(key), NO_COLOR="1")
     env.pop("MNEMOSYNE_BACKUP_KEY_FILE", None)
+    check_scheduled_backups(root, env)
     subprocess.run(["git", "init", "-q", "-b", "main", root / "fixture"], check=True)
     (root / "lisp").mkdir()
     (root / "lisp/alias").symlink_to(root / "fixture")
